@@ -5,12 +5,18 @@ import { ApiError } from "../api/client";
 /** The signed-in user (null when anonymous or when the server is unreachable), with sign-in/out actions. */
 export function useAuth() {
   const [user, setUser] = useState<auth.User | null>(null);
+  /** False until the first `/me` answered, so pages do not flash their anonymous state. */
+  const [ready, setReady] = useState(false);
   useEffect(() => {
     let cancelled = false;
     // Server down or 5xx from the dev proxy: stay anonymous, silently.
     auth.me().then(
-      (u) => !cancelled && setUser(u),
-      () => {},
+      (u) => {
+        if (cancelled) return;
+        setUser(u);
+        setReady(true);
+      },
+      () => !cancelled && setReady(true),
     );
     return () => {
       cancelled = true;
@@ -24,8 +30,10 @@ export function useAuth() {
     }
     setUser(null);
   }, []);
-  return { user, setUser, signOut };
+  return { user, ready, setUser, signOut };
 }
+
+export type Auth = ReturnType<typeof useAuth>;
 
 export function AuthMenu({ user, onUser, onSignOut }: { user: auth.User | null; onUser: (u: auth.User) => void; onSignOut: () => void }) {
   const [open, setOpen] = useState(false);
@@ -57,7 +65,7 @@ export function AuthMenu({ user, onUser, onSignOut }: { user: auth.User | null; 
 
 type Mode = "login" | "signup";
 
-function AuthModal({ onClose, onUser }: { onClose: () => void; onUser: (u: auth.User) => void }) {
+export function AuthModal({ onClose, onUser }: { onClose: () => void; onUser: (u: auth.User) => void }) {
   const [mode, setMode] = useState<Mode>("login");
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");

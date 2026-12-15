@@ -1,0 +1,84 @@
+import { useEffect, useState } from "react";
+import { ApiError } from "../api/client";
+import { type Project, getProject } from "../api/projects";
+import { AuthModal } from "../ui/AuthMenu";
+import type { Env } from "../ui/env";
+import { PageShell } from "./PageShell";
+import { ProjectView } from "./ProjectView";
+
+interface Props {
+  projectId: string;
+  fileId: string | null;
+  env: Env;
+}
+
+/** `/p/:projectId[/f/:fileId]`: loads the project (and its role) and shows the viewer. */
+export function ProjectPage({ projectId, fileId, env }: Props) {
+  const { ready, user } = env.auth;
+  const [project, setProject] = useState<Project | null>(null);
+  const [state, setState] = useState<"loading" | "ok" | "missing" | "error">("loading");
+  const [message, setMessage] = useState("");
+  const [tick, setTick] = useState(0);
+  const [signIn, setSignIn] = useState(false);
+
+  // Fetched again after sign-in or sign-out (the role may change) and on `refresh`; the old project stays shown meanwhile.
+  useEffect(() => {
+    if (!ready) return;
+    let cancelled = false;
+    getProject(projectId).then(
+      (p) => {
+        if (cancelled) return;
+        setProject(p);
+        setState("ok");
+      },
+      (e: unknown) => {
+        if (cancelled) return;
+        setProject(null);
+        if (e instanceof ApiError && (e.status === 404 || e.status === 403)) setState("missing");
+        else {
+          setState("error");
+          setMessage(e instanceof Error ? e.message : "Something went wrong");
+        }
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, ready, user?.id, tick]);
+
+  if (project && project.id === projectId && state === "ok") {
+    return (
+      <ProjectView
+        key={projectId}
+        project={project}
+        fileId={fileId}
+        env={env}
+        onProject={setProject}
+        onRefresh={() => setTick((n) => n + 1)}
+      />
+    );
+  }
+  return (
+    <PageShell env={env}>
+      {state === "missing" ? (
+        <div className="empty">
+          <p>Project not found or you don't have access.</p>
+          {!user && (
+            <button className="primary" onClick={() => setSignIn(true)}>
+              Sign in
+            </button>
+          )}
+          {signIn && <AuthModal onClose={() => setSignIn(false)} onUser={(u) => { env.auth.setUser(u); setSignIn(false); }} />}
+        </div>
+      ) : state === "error" ? (
+        <div className="empty">
+          <p className="error" role="alert">
+            {message}
+          </p>
+        </div>
+      ) : (
+        <p className="muted">Loading…</p>
+      )}
+    </PageShell>
+  );
+}

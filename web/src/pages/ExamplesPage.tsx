@@ -1,0 +1,60 @@
+import { useEffect, useState } from "react";
+import { examples } from "../examples";
+import { ThemeToggle } from "../ui/ThemeToggle";
+import { AuthMenu } from "../ui/AuthMenu";
+import type { Env } from "../ui/env";
+import { Link } from "../router";
+import { useViewer } from "../viewer/useViewer";
+import { ViewerShell } from "../viewer/ViewerShell";
+
+const src = new URLSearchParams(location.search).get("src");
+
+/** The example viewer: bundled example schemas, or any URL via `?src=`. */
+export function ExamplesPage({ env }: { env: Env }) {
+  const v = useViewer(env.theme.effective);
+  const [name, setName] = useState(src ?? "shop-postgres");
+  const { open, setError } = v;
+
+  useEffect(() => {
+    let cancelled = false;
+    const t0 = performance.now();
+    (async () => {
+      const text = name === src ? await (await fetch(src)).text() : (examples[name] ?? "");
+      if (!cancelled) await open(text, "", { timings: { fetch: performance.now() - t0 } });
+    })().catch((e: Error) => !cancelled && setError(e.message));
+    return () => {
+      cancelled = true;
+    };
+  }, [name, open, setError]);
+
+  const { schema, timings, selected, error } = v;
+  return (
+    <ViewerShell
+      viewer={v}
+      header={
+        <>
+          <Link to="/" className="brand">
+            <strong>Schematic</strong>
+          </Link>
+          <select value={name} onChange={(e) => setName(e.target.value)}>
+            {[...Object.keys(examples), ...(src ? [src] : [])].map((k) => (
+              <option key={k}>{k}</option>
+            ))}
+          </select>
+          {schema && (
+            <span className="muted stats" data-testid="stats">
+              {schema.tables.length} tables · {schema.refs.length} refs · {schema.diagnostics.length} diagnostics ·{" "}
+              {Object.entries(timings)
+                .map(([k, t]) => `${k} ${t.toFixed(1)} ms`)
+                .join(" · ")}
+            </span>
+          )}
+          {selected.length > 0 && <span data-testid="selection">{selected.length} selected</span>}
+          {error && <span className="error">{error}</span>}
+          <ThemeToggle pref={env.theme.pref} onChange={env.theme.setPref} />
+          <AuthMenu user={env.auth.user} onUser={env.auth.setUser} onSignOut={env.auth.signOut} />
+        </>
+      }
+    />
+  );
+}
