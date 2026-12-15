@@ -400,15 +400,20 @@ function cardinalityFlags(e: Endpoint, many: number, one: number): number {
   return e.cardinality === "many" ? many : e.cardinality === "one" ? one : 0;
 }
 
-/** Relationship lines between the tables of the scene. The shader reads table positions, so dragging needs no rebuild. */
-export function buildLines(schema: Schema, scene: Scene, theme: Theme): Instances {
+/**
+ * Relationship lines between the tables of the scene. The shader reads table positions, so dragging needs no rebuild.
+ * `refs`, when given, receives the schema ref index of every line instance.
+ */
+export function buildLines(schema: Schema, scene: Scene, theme: Theme, refs?: number[]): Instances {
   const lines = new Instances(LINE_WORDS, Math.max(16, schema.refs.length));
   const slotOf = new Map<number, number>();
   scene.tables.forEach((t, s) => slotOf.set(t, s));
-  for (const r of schema.refs) {
+  for (let ri = 0; ri < schema.refs.length; ri++) {
+    const r = schema.refs[ri]!;
     const a = slotOf.get(r.from.table);
     const b = slotOf.get(r.to.table);
     if (a === undefined || b === undefined) continue;
+    refs?.push(ri);
     const i = lines.push();
     const { f32, u32 } = lines;
     const dashed = r.kind !== "reference";

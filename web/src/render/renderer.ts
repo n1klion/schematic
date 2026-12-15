@@ -3,6 +3,7 @@
 
 import { SDF_SIZE, type GlyphAtlas } from "./glyphs";
 import { FAR_ZOOM, GLYPH_WORDS, type Instances, LABEL_WORDS, LINE_WORDS, RECT_WORDS, type Scene } from "./scene";
+import { LOOP_LIFT, MIN_OFFSET, OFFSET_K, SIDE_GAP } from "./lineGeometry";
 import { type Theme, rgbaFloat } from "./theme";
 
 export interface Camera {
@@ -42,7 +43,7 @@ vec4 clip(vec2 world) {
 const LINE_VS = /* glsl */ `${COMMON}
 const int N = ${LINE_SEGMENTS};
 const int CURVE_VERTS = 2 * (N + 1);
-const float GAP = 24.0;        // horizontal gap that makes two tables "side by side", world units
+const float GAP = ${SIDE_GAP.toFixed(1)};        // horizontal gap that makes two tables "side by side", world units (see lineGeometry.ts)
 const float MARK = 8.0;        // marker size, CSS px
 const float FADE_ZOOM = ${FAR_ZOOM.toFixed(3)};   // lines fade out below this
 const float FAR_ZOOM = ${LINE_FAR_ZOOM.toFixed(3)};   // below this: no markers, thin lines
@@ -53,6 +54,7 @@ in float a_rowB;
 in vec4 a_color;
 in uint a_flags;
 uniform vec4 u_selection;
+uniform float u_force;   // 1: draw every instance highlighted
 out float v_across;   // signed CSS px distance from the line center
 out float v_arc;      // CSS px along the line
 flat out float v_half;
@@ -73,7 +75,7 @@ void main() {
   vec4 tb = tableData(a_slotB);
   float zoom = u_view.z;
   float px = 1.0 / zoom;   // one CSS pixel in world units
-  bool hi = ta.z > 0.5 || tb.z > 0.5;
+  bool hi = u_force > 0.5 || ta.z > 0.5 || tb.z > 0.5;
   bool isFar = zoom < FAR_ZOOM;
   float hw = hi ? 1.25 : (isFar ? 0.5 : 0.75);   // half width, CSS px
   float margin = hw + 1.0;       // room for antialiasing
@@ -87,12 +89,12 @@ void main() {
   }
   vec2 p0 = vec2(sA > 0.0 ? ta.x + ta.w : ta.x, ta.y + a_rowA);
   vec2 p3 = vec2(sB > 0.0 ? tb.x + tb.w : tb.x, tb.y + a_rowB);
-  float off = max(40.0, 0.4 * abs(p3.x - p0.x));
+  float off = max(${MIN_OFFSET.toFixed(1)}, ${OFFSET_K.toFixed(1)} * abs(p3.x - p0.x));
   vec2 p1 = p0 + vec2(sA * off, 0.0);
   vec2 p2 = p3 + vec2(sB * off, 0.0);
   if (a_slotA == a_slotB) {
-    p1.y -= 16.0;
-    p2.y += 16.0;
+    p1.y -= ${LOOP_LIFT.toFixed(1)};
+    p2.y += ${LOOP_LIFT.toFixed(1)};
   }
   float len = 0.5 * (length(p1 - p0) + length(p2 - p1) + length(p3 - p2) + length(p3 - p0)) * zoom;
 
@@ -180,6 +182,7 @@ in float a_radius;
 in uint a_slot;
 in vec4 a_tint;
 uniform float u_farZoom;
+uniform vec4 u_selection;
 out vec2 v_p;
 out vec2 v_half;
 out float v_radius;
@@ -199,7 +202,7 @@ void main() {
   v_radius = min(a_radius * zoom, min(v_half.x, v_half.y));
   vec3 fillRgb = zoom < u_farZoom ? mix(a_fill.rgb, a_tint.rgb, a_tint.a) : a_fill.rgb;
   v_fill = vec4(fillRgb * a_fill.a, a_fill.a);
-  vec4 stroke = selected ? vec4(0.184, 0.435, 0.922, 1.0) : a_stroke;
+  vec4 stroke = selected ? u_selection : a_stroke;
   v_stroke = vec4(stroke.rgb * stroke.a, stroke.a);
   v_strokeWidth = selected ? 2.0 : 1.0;
 }`;
@@ -312,6 +315,8 @@ export class Renderer {
   private atlasVersion = -1;
   private layers: Partial<Record<"groupRects" | "groupLabels" | "lines" | "rects" | "glyphs" | "labels" | "overlay", Layer>> = {};
   private scene: Scene | null = null;
+  /** Index of a line instance drawn highlighted on top of the other lines (a selected relationship). */
+  highlightLine: number | null = null;
   /** Slots drawn again on top of everything (the ones being dragged). */
   top: number[] = [];
   width = 1;
@@ -429,6 +434,9 @@ export class Renderer {
     const far = camera.zoom < FAR_ZOOM;
     for (const layer of [groupRects, groupLabels, lines, rects, far ? labels : glyphs]) {
       if (layer && layer.count > 0) this.draw(layer, view, 0, layer.count);
+      if (layer && layer === lines && this.highlightLine !== null && this.highlightLine < layer.count) {
+        this.draw(layer, view, this.highlightLine, 1, true);
+      }
     }
     if (this.scene && rects && glyphs && labels) {
       const text = far ? labels : glyphs;
@@ -453,7 +461,7 @@ export class Renderer {
 
   /** Draws instances `[first, first + count)` of a layer. WebGL2 has no base instance, so the attributes are
    * re-pointed at the first instance. */
-  private draw(layer: Layer, view: readonly [number, number, number, number], first: number, count: number) {
+  private draw(layer: Layer, view: readonly [number, number, number, number], first: number, count: number, force = false) {
     if (count <= 0) return;
     const gl = this.gl;
     const p = this.programOf(layer.kind);
@@ -463,7 +471,10 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.tableTex);
     gl.uniform1i(p.uniforms.u_tables!, 0);
-    if (layer.kind === "rect") gl.uniform1f(p.uniforms.u_farZoom!, FAR_ZOOM);
+    if (layer.kind === "rect") {
+      gl.uniform1f(p.uniforms.u_farZoom!, FAR_ZOOM);
+      gl.uniform4f(p.uniforms.u_selection!, ...rgbaFloat(this.theme.selection));
+    }
     if (layer.kind === "glyph" || layer.kind === "label") {
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, this.atlasTex);
@@ -475,6 +486,7 @@ export class Renderer {
     if (first > 0) this.pointAttributes(layer, first);
     if (layer.kind === "line") {
       gl.uniform4f(p.uniforms.u_selection!, ...rgbaFloat(this.theme.selection));
+      gl.uniform1f(p.uniforms.u_force!, force ? 1 : 0);
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, LINE_VERTICES, count);
     } else {
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);

@@ -37,6 +37,20 @@ export const light: Theme = {
   },
 };
 
+export const dark: Theme = {
+  background: "#1b1d21",
+  card: "#25282d",
+  border: "#3a3f47",
+  selection: "#5b9bff",
+  title: "#ffffff",
+  kind: "#ffffffb3",
+  text: "#e6e8eb",
+  muted: "#9aa1ab",
+  group: "#9aa1ab",
+  line: { reference: "#8b949e", embedding: "#6fbf8f", lineage: "#a98be0", crossDatabase: "#f0a030" },
+  header: light.header,
+};
+
 /** Parses a hex color into RGBA bytes packed little-endian (r in the low byte), as the shaders read them. */
 export function rgba(hex: string | undefined, alpha = 1): number {
   let h = (hex ?? "#888").replace("#", "");

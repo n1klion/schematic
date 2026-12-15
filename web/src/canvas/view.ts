@@ -4,7 +4,8 @@
 import type { Schema } from "../model";
 import { GlyphAtlas } from "../render/glyphs";
 import { type Camera, Renderer } from "../render/renderer";
-import { Builder, NO_SLOT, type Scene, buildGroups, buildLines, buildScene } from "../render/scene";
+import { distanceToCurve, lineControlPoints } from "../render/lineGeometry";
+import { Builder, type Instances, LINE_WORDS, NO_SLOT, type Scene, buildGroups, buildLines, buildScene } from "../render/scene";
 import { type Theme, light, rgba } from "../render/theme";
 import { Grid } from "./grid";
 import { History, type Move } from "./history";
@@ -16,6 +17,10 @@ const DRAG_THRESHOLD = 3;
 /** Arrow presses closer than this merge into one undo entry. */
 const MERGE_MS = 500;
 const KEY_ZOOM = 1.25;
+/** Pointer distance in CSS px within which a press selects a relationship line. */
+const LINE_HIT_PX = 6;
+/** `focus` keeps the current zoom when it is at least this, else zooms to 1. */
+const READABLE_ZOOM = 0.6;
 
 export interface FrameStats {
   /** CPU time of the last `render` call, ms. */
@@ -52,7 +57,16 @@ export class View {
   onMoved: ((move: Move) => void) | null = null;
   /** Called when the selection changes, with the selected slots in ascending order. */
   onSelectionChange: ((slots: number[]) => void) | null = null;
+  /** Schema index of the selected relationship (a line clicked on the canvas), if any. Exclusive with a table selection. */
+  selectedRef: number | null = null;
+  /** Called when the selected relationship changes. */
+  onRefChange: ((ref: number | null) => void) | null = null;
   private grid = new Grid();
+  private tables: Uint32Array = new Uint32Array(0);
+  private allSizes: Float64Array = new Float64Array(0);
+  private lines: Instances | null = null;
+  /** Schema ref index of every line instance. */
+  private lineRefs: number[] = [];
   private frame = 0;
   private drag: Drag | null = null;
   private space = false;
@@ -96,6 +110,8 @@ export class View {
   /** Shows `tables` (schema indices) at `positions` (`[x, y]` per table); `sizes` are `[w, h]` per schema table. */
   show(schema: Schema, tables: Uint32Array, sizes: Float64Array, positions: Float64Array) {
     this.schema = schema;
+    this.tables = tables;
+    this.allSizes = sizes;
     this.scene = buildScene(schema, tables, sizes, this.atlas, this.renderer.theme);
     this.positions = Float32Array.from(positions);
     const hadSelection = this.selected.size > 0;
@@ -108,11 +124,88 @@ export class View {
       this.grid.update(s, this.positions[s * 2]!, this.positions[s * 2 + 1]!, this.scene.sizes[s * 2]!, this.scene.sizes[s * 2 + 1]!);
     }
     this.renderer.setScene(this.scene, this.positions);
-    this.renderer.setLines(buildLines(schema, this.scene, this.renderer.theme));
+    this.setLines();
     this.renderer.setOverlay(null);
     this.updateGroups();
     this.fit();
     if (hadSelection) this.onSelectionChange?.([]);
+    this.setRef(null);
+  }
+
+  /** Switches the colors; the scene is rebuilt, the camera, positions and selection stay. */
+  setTheme(theme: Theme) {
+    if (theme === this.renderer.theme) return;
+    this.renderer.theme = theme;
+    const { schema } = this;
+    if (!schema || !this.scene) return this.invalidate();
+    this.scene = buildScene(schema, this.tables, this.allSizes, this.atlas, theme);
+    this.renderer.setScene(this.scene, this.positions);
+    for (const s of this.selected) this.renderer.setSelected(s, true);
+    this.renderer.top = [...this.selected].sort((a, b) => a - b);
+    this.setLines();
+    this.updateGroups();
+    this.invalidate();
+  }
+
+  /** Selects a relationship (highlights its line, clears the table selection); `null` clears it. */
+  selectRef(ref: number | null) {
+    if (ref !== null) this.select([]);
+    this.setRef(ref);
+  }
+
+  /** The schema ref index of the line near a world point, if any (the closest within `LINE_HIT_PX`). */
+  hitLine(x: number, y: number): number | null {
+    const lines = this.lines;
+    const s = this.scene;
+    if (!lines || !s) return null;
+    const pos = this.positions;
+    let best = -1;
+    let bestD = LINE_HIT_PX / this.camera.zoom;
+    const a = { x: 0, y: 0, w: 0 };
+    const b = { x: 0, y: 0, w: 0 };
+    for (let k = 0; k < lines.count; k++) {
+      const i = k * LINE_WORDS;
+      const sa = lines.u32[i]!;
+      const sb = lines.u32[i + 2]!;
+      a.x = pos[sa * 2]!;
+      a.y = pos[sa * 2 + 1]!;
+      a.w = s.sizes[sa * 2]!;
+      b.x = pos[sb * 2]!;
+      b.y = pos[sb * 2 + 1]!;
+      b.w = s.sizes[sb * 2]!;
+      const d = distanceToCurve(lineControlPoints(a, b, lines.f32[i + 1]!, lines.f32[i + 3]!, sa === sb), x, y, bestD);
+      if (d < bestD) {
+        bestD = d;
+        best = k;
+      }
+    }
+    return best < 0 ? null : this.lineRefs[best]!;
+  }
+
+  /** Centers `slots` in the viewport, minus `reserveRight` CSS px on the right (space about to be taken by a panel).
+   * Keeps the zoom when it is readable (>= 0.6), else zooms to 1; zooms out only as far as needed to fit them. */
+  focus(slots: Iterable<number>, reserveRight = 0) {
+    const s = this.scene;
+    if (!s) return;
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    for (const i of slots) {
+      x0 = Math.min(x0, this.positions[i * 2]!);
+      y0 = Math.min(y0, this.positions[i * 2 + 1]!);
+      x1 = Math.max(x1, this.positions[i * 2]! + s.sizes[i * 2]!);
+      y1 = Math.max(y1, this.positions[i * 2 + 1]! + s.sizes[i * 2 + 1]!);
+    }
+    if (x0 === Infinity) return;
+    const pad = 40;
+    const width = Math.max(1, this.renderer.width - reserveRight);
+    const height = this.renderer.height;
+    const fits = Math.min(width / (x1 - x0 + 2 * pad), height / (y1 - y0 + 2 * pad));
+    const wanted = this.camera.zoom >= READABLE_ZOOM ? this.camera.zoom : 1;
+    const zoom = clamp(Math.min(wanted, fits), MIN_ZOOM, MAX_ZOOM);
+    this.camera = { zoom, x: (x0 + x1) / 2 - width / zoom / 2, y: (y0 + y1) / 2 - height / zoom / 2 };
+    this.invalidate();
   }
 
   /** Zooms to show the whole diagram. */
@@ -188,6 +281,7 @@ export class View {
     if (!changed) return;
     this.selected = next;
     this.renderer.top = [...next].sort((a, b) => a - b);
+    this.setRef(null);
     this.invalidate();
     this.onSelectionChange?.(this.renderer.top);
   }
@@ -265,6 +359,24 @@ export class View {
     return xy;
   }
 
+  private setLines() {
+    if (!this.schema || !this.scene) return;
+    this.lineRefs = [];
+    this.lines = buildLines(this.schema, this.scene, this.renderer.theme, this.lineRefs);
+    this.renderer.setLines(this.lines);
+    const k = this.selectedRef === null ? -1 : this.lineRefs.indexOf(this.selectedRef);
+    this.renderer.highlightLine = k < 0 ? null : k;
+  }
+
+  private setRef(ref: number | null) {
+    if (ref === this.selectedRef) return;
+    this.selectedRef = ref;
+    const k = ref === null ? -1 : this.lineRefs.indexOf(ref);
+    this.renderer.highlightLine = k < 0 ? null : k;
+    this.invalidate();
+    this.onRefChange?.(ref);
+  }
+
   private updateGroups() {
     if (!this.schema || !this.scene) return;
     this.renderer.setGroups(buildGroups(this.schema, this.scene, this.positions, this.atlas, this.renderer.theme));
@@ -310,7 +422,12 @@ export class View {
     const slot = this.hit(wx, wy);
     const toggle = e.metaKey || e.ctrlKey || e.shiftKey;
     if (slot === null) {
-      if (!toggle) this.select([]);
+      if (!toggle) {
+        this.setRef(null);
+        this.select([]);
+        const line = this.hitLine(wx, wy);
+        if (line !== null) this.setRef(line);
+      }
       this.drag = { kind: "marquee", x: e.clientX, y: e.clientY, wx, wy, base: new Set(toggle ? this.selected : []), started: false };
       return;
     }
@@ -397,6 +514,7 @@ export class View {
       return true;
     }
     if (e.key === "Escape") {
+      this.setRef(null);
       this.select([]);
       return true;
     }
