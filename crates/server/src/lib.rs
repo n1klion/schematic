@@ -1,0 +1,55 @@
+//! Schematic server: the REST API and the single-page app served by one binary.
+
+pub mod config;
+pub mod error;
+mod routes;
+
+use std::time::Duration;
+
+use axum::Router;
+use axum::http::{HeaderValue, header};
+use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+use tower_http::compression::CompressionLayer;
+use tower_http::services::{ServeDir, ServeFile};
+use tower_http::set_header::SetResponseHeaderLayer;
+use tower_http::trace::TraceLayer;
+
+pub use config::Config;
+
+/// Shared state of all handlers.
+#[derive(Clone)]
+pub struct AppState {
+    pub db: PgPool,
+    pub config: Config,
+}
+
+/// Connects to Postgres and applies the embedded migrations.
+pub async fn connect_db(database_url: &str) -> anyhow::Result<PgPool> {
+    let db =
+        PgPoolOptions::new().max_connections(10).acquire_timeout(Duration::from_secs(5)).connect(database_url).await?;
+    sqlx::migrate!("./migrations").run(&db).await?;
+    Ok(db)
+}
+
+/// Builds the whole application: `/api/*` routes and the SPA for everything else.
+pub fn app(state: AppState) -> Router {
+    let index = state.config.static_dir.join("index.html");
+    let no_cache = SetResponseHeaderLayer::if_not_present(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    let spa = ServeDir::new(&state.config.static_dir).fallback(ServeFile::new(index));
+    // Hashed build output never changes, so it can be cached for a year.
+    let immutable = SetResponseHeaderLayer::overriding(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=31536000, immutable"),
+    );
+    let assets = Router::new().fallback_service(ServeDir::new(state.config.static_dir.join("assets"))).layer(immutable);
+
+    Router::new()
+        .nest("/api", routes::api())
+        .nest_service("/assets", assets)
+        .fallback_service(spa)
+        .layer(no_cache)
+        .layer(CompressionLayer::new())
+        .layer(TraceLayer::new_for_http())
+        .with_state(state)
+}

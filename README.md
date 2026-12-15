@@ -31,6 +31,7 @@ For agents (and people) editing schemas: [docs/writing-schemas.md](docs/writing-
 - `crates/core`: lexer, syntax tree, model, name resolution, per-engine checks, formatter, semantic diff,
   auto-layouts and the stored layout format (Rust).
 - `crates/cli`: the `schematic` command: `check`, `fmt`, `diff`, `layout`, `model`.
+- `crates/server`: the `schematic-server` binary: axum REST API on Postgres (sqlx), also serves the web app.
 - `crates/wasm`: WebAssembly bindings of the core for the browser (runs in a Web Worker).
 - `spec`: the language description and example schemas, also parsed by the tests.
 - `docs`: guides; [docs/writing-schemas.md](docs/writing-schemas.md) is the one for agents.
@@ -51,6 +52,32 @@ cargo run -p schematic-core --example layout_svg -- spec/examples/shop-mongo.sch
 # WebAssembly (needs `rustup target add wasm32-unknown-unknown` and wasm-bindgen-cli 0.2.130)
 scripts/build-wasm.sh web                       # → crates/wasm/pkg
 scripts/build-wasm.sh nodejs /tmp/wasm-node && node crates/wasm/tests/smoke.mjs /tmp/wasm-node
+```
+
+## Running the server
+
+The server is one binary: the REST API under `/api` and the built web app (`web/dist`) for everything else, with a
+fallback to `index.html` for client-side routes. It needs Postgres; migrations are applied at startup.
+
+```sh
+# Everything in Docker (builds the web app and the server): http://127.0.0.1:8080
+docker compose up --build
+
+# Or only Postgres (127.0.0.1:5433) in Docker, server and web app on the host
+docker compose up -d db
+DATABASE_URL=postgres://schematic:schematic@127.0.0.1:5433/schematic cargo run -p schematic-server
+pnpm --dir web dev    # Vite proxies /api to 127.0.0.1:8080
+```
+
+Settings come from the environment: `DATABASE_URL` (required), `BIND` (default `127.0.0.1:8080`), `STATIC_DIR`
+(default `web/dist`) and `RUST_LOG` (default `info`). Check it with `curl localhost:8080/api/health`.
+
+The server tests need Postgres too (each test gets its own fresh database, so the user must be allowed to create
+databases):
+
+```sh
+docker compose up -d db
+DATABASE_URL=postgres://schematic:schematic@127.0.0.1:5433/schematic cargo test --all
 ```
 
 ## License

@@ -20,6 +20,9 @@ pub mod syntax;
 pub use model::*;
 pub use span::{Diagnostic, LineIndex, Severity, Span};
 
+/// Version of this crate (the workspace version).
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// Parses a `.schm` file into a model. Never fails: problems are listed in `Schema::diagnostics`,
 /// sorted by position, and everything that could be read is in the model.
 pub fn parse(src: &str) -> Schema {
