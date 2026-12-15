@@ -97,7 +97,7 @@ pub(super) async fn follow_renames(
     old_text: String,
     new_text: String,
 ) -> Result<Value, ApiError> {
-    let (diagnostics, tables, columns) = tokio::task::spawn_blocking(move || {
+    let (diagnostics, tables, columns) = crate::blocking::run(move || {
         let old = schematic_core::parse(&old_text);
         let new = schematic_core::parse(&new_text);
         let d = diff(&old, &new);
@@ -276,7 +276,7 @@ async fn load_threads(db: &PgPool, project_id: Uuid, filter: Filter) -> Result<V
     let texts: Vec<(Uuid, String)> =
         sqlx::query_as("select id, text from files where id = any($1)").bind(&file_ids).fetch_all(db).await?;
     let files: HashMap<Uuid, Anchors> =
-        tokio::task::spawn_blocking(move || texts.into_iter().map(|(id, text)| (id, anchors_of(&text))).collect())
+        crate::blocking::run(move || texts.into_iter().map(|(id, text)| (id, anchors_of(&text))).collect())
             .await
             .map_err(blocking_err)?;
 
@@ -436,7 +436,7 @@ async fn create(
             .await?;
     let (path, file_text) = file.ok_or_else(|| ApiError::BadRequest("file_id: no such file in this project".into()))?;
     let column = column.map(str::to_owned);
-    let (table_id, column) = tokio::task::spawn_blocking(move || resolve_anchor(&file_text, &table, column.as_deref()))
+    let (table_id, column) = crate::blocking::run(move || resolve_anchor(&file_text, &table, column.as_deref()))
         .await
         .map_err(blocking_err)?
         .map_err(ApiError::BadRequest)?;

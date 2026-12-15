@@ -28,6 +28,7 @@ sha2 = "0.10"
 rand = "0.9"
 base64 = "0.22"
 time = { version = "0.3", features = ["serde", "formatting"] }
+tikv-jemallocator = "0.8.0"
 
 [dev-dependencies]
 tokio-tungstenite = "0.29"

@@ -76,7 +76,7 @@ pub(super) fn validate_layout(layout: &str) -> Result<(), ApiError> {
 
 /// Parses the text off the async threads (a large schema takes a while) and returns the diagnostics as JSON.
 pub(super) async fn diagnostics(text: String) -> Result<Value, ApiError> {
-    tokio::task::spawn_blocking(move || serde_json::to_value(&schematic_core::parse(&text).diagnostics))
+    crate::blocking::run(move || serde_json::to_value(&schematic_core::parse(&text).diagnostics))
         .await
         .map_err(|e| ApiError::Internal(e.into()))?
         .map_err(|e| ApiError::Internal(e.into()))

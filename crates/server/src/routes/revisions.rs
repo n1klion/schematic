@@ -467,7 +467,7 @@ pub(super) async fn compute_diff(
         })
         .collect();
 
-    let files = tokio::task::spawn_blocking(move || {
+    let files = crate::blocking::run(move || {
         jobs.into_iter()
             .map(|(path, status, layout_changed, o, n)| {
                 let changes: Vec<Value> = if o == n {

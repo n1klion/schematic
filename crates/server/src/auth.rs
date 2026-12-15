@@ -89,7 +89,7 @@ pub fn new_api_token() -> String {
 
 /// Hashes a password with Argon2id (default parameters) into a PHC string, off the async threads.
 pub async fn hash_password(password: String) -> Result<String, ApiError> {
-    tokio::task::spawn_blocking(move || hash_blocking(&password)).await.map_err(|e| ApiError::Internal(e.into()))?
+    crate::blocking::run(move || hash_blocking(&password)).await.map_err(|e| ApiError::Internal(e.into()))?
 }
 
 fn hash_blocking(password: &str) -> Result<String, ApiError> {
@@ -103,7 +103,7 @@ fn hash_blocking(password: &str) -> Result<String, ApiError> {
 /// Checks a password against a stored hash. With `None` (unknown account) it verifies against a dummy hash so
 /// that the response time does not reveal whether the email exists.
 pub async fn verify_password(password: String, hash: Option<String>) -> Result<bool, ApiError> {
-    tokio::task::spawn_blocking(move || {
+    crate::blocking::run(move || {
         static DUMMY: OnceLock<String> = OnceLock::new();
         let known = hash.is_some();
         let hash = match hash {

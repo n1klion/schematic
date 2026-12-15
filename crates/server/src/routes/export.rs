@@ -132,7 +132,7 @@ async fn export(
         None => draft_file(&state.db, id, query.path.as_ref()).await?,
     };
     let db = query.db;
-    let (output, errors, warnings) = tokio::task::spawn_blocking(move || {
+    let (output, errors, warnings) = crate::blocking::run(move || {
         let schema = schematic_core::parse(&text);
         let count = |s: Severity| schema.diagnostics.iter().filter(|d| d.severity == s).count();
         let (errors, warnings) = (count(Severity::Error), count(Severity::Warning));
