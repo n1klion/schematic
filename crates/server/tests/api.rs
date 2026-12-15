@@ -1,35 +1,12 @@
 //! API tests. They need a running Postgres: set `DATABASE_URL` (see README). `#[sqlx::test]` creates a fresh
 //! database per test and applies the migrations.
 
-use axum::Router;
-use axum::body::Body;
-use axum::http::{Request, StatusCode, header};
-use http_body_util::BodyExt;
-use schematic_server::{AppState, Config, app};
+mod common;
+
+use axum::http::{StatusCode, header};
+use common::{INDEX, get, test_app};
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use tempfile::TempDir;
-use tower::ServiceExt;
-
-const INDEX: &str = "<!doctype html><title>spa</title>";
-
-/// Returns the app and the temp dir that holds its static files (keep it alive while the app is used).
-fn test_app(db: PgPool) -> (Router, TempDir) {
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("index.html"), INDEX).unwrap();
-    std::fs::create_dir(dir.path().join("assets")).unwrap();
-    std::fs::write(dir.path().join("assets/x.js"), "console.log(1)").unwrap();
-    let config =
-        Config { database_url: String::new(), bind: "127.0.0.1:0".parse().unwrap(), static_dir: dir.path().into() };
-    (app(AppState { db, config }), dir)
-}
-
-async fn get(app: &Router, uri: &str) -> (StatusCode, axum::http::HeaderMap, String) {
-    let response = app.clone().oneshot(Request::get(uri).body(Body::empty()).unwrap()).await.unwrap();
-    let (parts, body) = response.into_parts();
-    let bytes = body.collect().await.unwrap().to_bytes();
-    (parts.status, parts.headers, String::from_utf8(bytes.to_vec()).unwrap())
-}
 
 #[sqlx::test(migrations = "./migrations")]
 async fn health_is_ok(db: PgPool) {

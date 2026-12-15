@@ -23,6 +23,11 @@ tower-http = { version = "0.6", features = ["fs", "trace", "compression-gzip", "
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v7", "serde"] }
+argon2 = "0.5"
+sha2 = "0.10"
+rand = "0.9"
+base64 = "0.22"
+time = { version = "0.3", features = ["serde", "formatting"] }
 
 [dev-dependencies]
 http-body-util = "0.1"

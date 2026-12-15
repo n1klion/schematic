@@ -70,7 +70,14 @@ pnpm --dir web dev    # Vite proxies /api to 127.0.0.1:8080
 ```
 
 Settings come from the environment: `DATABASE_URL` (required), `BIND` (default `127.0.0.1:8080`), `STATIC_DIR`
-(default `web/dist`) and `RUST_LOG` (default `info`). Check it with `curl localhost:8080/api/health`.
+(default `web/dist`) `RUST_LOG` (default `info`), `COOKIE_SECURE` (default `false`) and `ALLOW_SIGNUP` (default `true`). Check it with
+`curl localhost:8080/api/health`.
+
+Accounts use email and password; the session is an `HttpOnly`, `SameSite=Lax` cookie (`schematic_session`, 30 days,
+sliding). **Behind HTTPS (production) set `COOKIE_SECURE=true`** so the cookie is never sent over plain HTTP; the
+default `false` is for local development on `http://`. `ALLOW_SIGNUP=false` closes `POST /api/auth/signup` (403).
+State-changing requests whose `Origin` header differs from the `Host` are rejected, so a reverse proxy must pass the
+original `Host` through.
 
 The server tests need Postgres too (each test gets its own fresh database, so the user must be allowed to create
 databases):
@@ -79,6 +86,8 @@ databases):
 docker compose up -d db
 DATABASE_URL=postgres://schematic:schematic@127.0.0.1:5433/schematic cargo test --all
 ```
+
+With the server running, `scripts/dev-seed.sh` creates a local development user (`dev@schematic.test` / `schematic-dev`).
 
 ## License
 

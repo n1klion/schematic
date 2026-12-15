@@ -5,12 +5,14 @@ use serde_json::json;
 
 /// Error returned by API handlers, rendered as `{"error": {"code": "...", "message": "..."}}`.
 #[derive(Debug, thiserror::Error)]
-#[allow(dead_code)] // Variants are used by the upcoming auth and project routes.
+#[allow(dead_code)] // Some variants are used by the upcoming project routes.
 pub enum ApiError {
     #[error("{0}")]
     BadRequest(String),
     #[error("authentication required")]
     Unauthorized,
+    #[error("invalid email or password")]
+    InvalidCredentials,
     #[error("{0}")]
     Forbidden(String),
     #[error("{0}")]
@@ -31,7 +33,7 @@ impl ApiError {
     fn parts(&self) -> (StatusCode, &'static str) {
         match self {
             Self::BadRequest(_) => (StatusCode::BAD_REQUEST, "bad_request"),
-            Self::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized"),
+            Self::Unauthorized | Self::InvalidCredentials => (StatusCode::UNAUTHORIZED, "unauthorized"),
             Self::Forbidden(_) => (StatusCode::FORBIDDEN, "forbidden"),
             Self::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
             Self::Conflict(_) => (StatusCode::CONFLICT, "conflict"),

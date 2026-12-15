@@ -1,5 +1,6 @@
 //! Schematic server: the REST API and the single-page app served by one binary.
 
+pub mod auth;
 pub mod config;
 pub mod error;
 mod routes;

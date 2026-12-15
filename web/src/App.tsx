@@ -8,6 +8,7 @@ import { dark, light } from "./render/theme";
 import { bench } from "./canvas/bench";
 import { Inspector } from "./ui/Inspector";
 import { Sidebar } from "./ui/Sidebar";
+import { AuthMenu, useAuth } from "./ui/AuthMenu";
 import { ThemeToggle, useTheme } from "./ui/ThemeToggle";
 import { buildSearchIndex } from "./ui/searchIndex";
 
@@ -42,6 +43,7 @@ export function App() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [focusSearch, setFocusSearch] = useState(0);
   const { pref, setPref, effective } = useTheme();
+  const { user, setUser, signOut } = useAuth();
 
   // The stored layout (JSON; it holds every diagram) of the loaded schema. Replacing the object invalidates the
   // asynchronous work of the previous schema. `pending` serializes `store` calls so none works on a stale JSON.
@@ -190,6 +192,7 @@ export function App() {
         {selected.length > 0 && <span data-testid="selection">{selected.length} selected</span>}
         {error && <span className="error">{error}</span>}
         <ThemeToggle pref={pref} onChange={setPref} />
+        <AuthMenu user={user} onUser={setUser} onSignOut={signOut} />
       </header>
       <aside className="sidebar">
         {schema && index && (
