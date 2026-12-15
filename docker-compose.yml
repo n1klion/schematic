@@ -1,6 +1,6 @@
 services:
   db:
-    image: postgres:17-alpine
+    image: postgres:18-alpine
     environment:
       POSTGRES_USER: schematic
       POSTGRES_PASSWORD: schematic
@@ -8,7 +8,8 @@ services:
     ports:
       - "127.0.0.1:5433:5432"
     volumes:
-      - db-data:/var/lib/postgresql/data
+      # PostgreSQL 18 images keep data in a versioned directory under /var/lib/postgresql.
+      - db-data-18:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U schematic -d schematic"]
       interval: 5s
@@ -28,4 +29,4 @@ services:
       - "127.0.0.1:8080:8080"
 
 volumes:
-  db-data:
+  db-data-18:
