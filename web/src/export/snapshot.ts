@@ -4,7 +4,7 @@ import type { Schema } from "../model";
 import type { BadgeSource } from "../render/badges";
 import type { GlyphSource } from "../render/glyphs";
 import type { Highlights } from "../render/highlights";
-import { type Box, lineControlPoints } from "../render/lineGeometry";
+import { type Box, lineShape } from "../render/lineGeometry";
 import { endpointRow } from "../render/scene";
 
 export interface DiagramSnapshot {
@@ -52,8 +52,11 @@ export function subsetSnapshot(s: DiagramSnapshot, slots: Iterable<number>): Dia
 export interface LineGeom {
   /** Schema ref index. */
   ref: number;
-  /** Bezier control points `[x0, y0, x1, y1, x2, y2, x3, y3]` in world coordinates. */
+  /** Bezier control points `[x0, y0, x1, y1, x2, y2, x3, y3]` in world coordinates, between the two stub ends. */
   cp: number[];
+  /** Where the line meets each card edge (the markers sit there; a straight stub joins them to `cp`). */
+  from: [number, number];
+  to: [number, number];
   /** Side the line leaves each card through: +1 right edge, -1 left edge. */
   fromSide: 1 | -1;
   toSide: 1 | -1;
@@ -69,8 +72,8 @@ export function lineGeometry(s: DiagramSnapshot): LineGeom[] {
     const a = slotOf.get(r.from.table);
     const b = slotOf.get(r.to.table);
     if (a === undefined || b === undefined) return;
-    const cp = lineControlPoints(box(a), box(b), endpointRow(s.schema, r.from), endpointRow(s.schema, r.to), a === b);
-    out.push({ ref, cp, fromSide: cp[2]! >= cp[0]! ? 1 : -1, toSide: cp[4]! >= cp[6]! ? 1 : -1 });
+    const g = lineShape(box(a), box(b), endpointRow(s.schema, r.from), endpointRow(s.schema, r.to), a === b);
+    out.push({ ref, cp: g.cp, from: g.from, to: g.to, fromSide: g.sA, toSide: g.sB });
   });
   return out;
 }

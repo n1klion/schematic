@@ -3,7 +3,21 @@
 
 import { SDF_SIZE, type GlyphAtlas } from "./glyphs";
 import { ACCENT_H, EMBED_DASH, FAR_ZOOM, HEADER, SHADOW_DY, GLYPH_WORDS, type Instances, LABEL_WORDS, LINE_WORDS, RECT_WORDS, ROW, SHADOW_SIGMA, type Scene } from "./scene";
-import { LOOP_LIFT, MIN_OFFSET, OFFSET_K, SIDE_GAP } from "./lineGeometry";
+import {
+  FACING_K,
+  FACING_MAX,
+  FACING_MIN,
+  MANY_LEN,
+  MANY_SPREAD,
+  ONE_SPREAD,
+  ONE_X,
+  SAME_SIDE_MIN,
+  SAME_SIDE_PAD,
+  SELF_REACH,
+  SELF_REACH_K,
+  SIDE_GAP,
+  STUB,
+} from "./lineGeometry";
 import { type Theme, rgbaFloat } from "./theme";
 
 export interface Camera {
@@ -17,8 +31,7 @@ const TABLE_TEX_WIDTH = 1024;
 /** Text smaller than this many CSS pixels on screen is not drawn. */
 const MIN_TEXT_PX = 3.5;
 /** Segments per line curve. */
-const LINE_SEGMENTS = 32;
-/** Curve strip, one bridging vertex, then 2 ends x 4 marker quads x 6 vertices. */
+const LINE_SEGMENTS = 40;
 /** Opacity of cards and lines that are not part of the focused selection (MongoGram: 0.35 / 0.18). */
 const DIM_CARD = 0.35;
 const DIM_LINE = 0.18;
@@ -26,7 +39,8 @@ const DIM_LINE = 0.18;
 const SHADOW_MIN_ZOOM = 0.2;
 /** Below this zoom lines lose their cardinality markers and shrink to 1 CSS px. */
 const LINE_FAR_ZOOM = 0.15;
-const LINE_VERTICES = 2 * (LINE_SEGMENTS + 1) + 1 + 2 * 4 * 6;
+/** Strip: stub, curve, stub (N + 3 vertex pairs), one bridging vertex, then 2 ends x 2 marker quads x 6 vertices. */
+const LINE_VERTICES = 2 * (LINE_SEGMENTS + 3) + 1 + 2 * 2 * 6;
 
 const COMMON = /* glsl */ `#version 300 es
 precision highp float;
@@ -52,9 +66,8 @@ vec4 clip(vec2 world) {
 
 const LINE_VS = /* glsl */ `${COMMON}
 const int N = ${LINE_SEGMENTS};
-const int CURVE_VERTS = 2 * (N + 1);
+const int CURVE_VERTS = 2 * (N + 3);
 const float GAP = ${SIDE_GAP.toFixed(1)};        // horizontal gap that makes two tables "side by side", world units (see lineGeometry.ts)
-const float MARK = 8.0;        // marker size, CSS px
 const float FADE_ZOOM = ${FAR_ZOOM.toFixed(3)};   // lines fade out below this
 const float FAR_ZOOM = ${LINE_FAR_ZOOM.toFixed(3)};   // below this: no markers, thin lines
 in uint a_slotA;
@@ -95,23 +108,36 @@ void main() {
   float hw = u_force > 0.5 ? 1.65 : (hi ? 1.05 : (isFar ? 0.5 : 0.75));   // half width, CSS px (1.5 / 1.4x / 2.2x of MongoGram)
   float margin = hw + 1.0;       // room for antialiasing
 
-  // Exit sides: +1 leaves through the right edge, -1 through the left.
+  // Exit sides: +1 leaves through the right edge, -1 through the left (see lineShape in lineGeometry.ts).
+  bool same = a_slotA == a_slotB;
   float sA = 1.0;
   float sB = 1.0;
-  if (a_slotA != a_slotB) {
+  if (!same) {
     if (tb.x > ta.x + ta.w + GAP) { sB = -1.0; }
     else if (tb.x + tb.w + GAP < ta.x) { sA = -1.0; }
+    else if (ta.x + 0.5 * ta.w <= tb.x + 0.5 * tb.w) { sA = -1.0; sB = -1.0; }
   }
-  vec2 p0 = vec2(sA > 0.0 ? ta.x + ta.w : ta.x, ta.y + a_rowA);
-  vec2 p3 = vec2(sB > 0.0 ? tb.x + tb.w : tb.x, tb.y + a_rowB);
-  float off = max(${MIN_OFFSET.toFixed(1)}, ${OFFSET_K.toFixed(1)} * abs(p3.x - p0.x));
-  vec2 p1 = p0 + vec2(sA * off, 0.0);
-  vec2 p2 = p3 + vec2(sB * off, 0.0);
-  if (a_slotA == a_slotB) {
-    p1.y -= ${LOOP_LIFT.toFixed(1)};
-    p2.y += ${LOOP_LIFT.toFixed(1)};
+  // Stub, marker and their sizes stay at least half their size on screen (K = lineScale(zoom)).
+  float K = max(1.0, 0.5 / zoom);
+  float stub = ${STUB.toFixed(1)} * K;
+  vec2 e0 = vec2(sA > 0.0 ? ta.x + ta.w : ta.x, ta.y + a_rowA);   // line meets the card edge
+  vec2 e3 = vec2(sB > 0.0 ? tb.x + tb.w : tb.x, tb.y + a_rowB);
+  vec2 p0 = e0 + vec2(sA * stub, 0.0);                              // the curve runs between the stub ends
+  vec2 p3 = e3 + vec2(sB * stub, 0.0);
+  vec2 p1;
+  vec2 p2;
+  if (same) {
+    float reach = ${SELF_REACH.toFixed(1)} + ${SELF_REACH_K.toFixed(2)} * abs(e3.y - e0.y);
+    p1 = vec2(e0.x + reach, e0.y);
+    p2 = vec2(e3.x + reach, e3.y);
+  } else {
+    float dx = abs(p3.x - p0.x);
+    float reach = sA == sB ? max(${SAME_SIDE_MIN.toFixed(1)}, dx + ${SAME_SIDE_PAD.toFixed(1)}) : max(${FACING_MIN.toFixed(1)}, min(dx * ${FACING_K.toFixed(2)}, ${FACING_MAX.toFixed(1)}));
+    p1 = p0 + vec2(sA * reach, 0.0);
+    p2 = p3 + vec2(sB * reach, 0.0);
   }
   float len = 0.5 * (length(p1 - p0) + length(p2 - p1) + length(p3 - p2) + length(p3 - p0)) * zoom;
+  float stubPx = stub * zoom;
 
   int id = gl_VertexID;
   vec2 pos;
@@ -119,22 +145,27 @@ void main() {
   float arc = 0.0;
   float dashed = 0.0;
   if (id <= CURVE_VERTS) {
+    // Vertex pair 0 sits on the card edge, 1..N+1 sample the curve, N+2 sits on the other card edge.
     int i = min(id, CURVE_VERTS - 1);
-    float t = float(i / 2) / float(N);
+    int k = i / 2;
+    float t = clamp(float(k - 1) / float(N), 0.0, 1.0);
     float side = (i % 2 == 0) ? -1.0 : 1.0;
     vec2 d = bezierTangent(t, p0, p1, p2, p3);
     vec2 n = normalize(vec2(-d.y, d.x) + vec2(1e-6, 0.0));
-    pos = bezier(t, p0, p1, p2, p3) + n * side * margin * px;
+    vec2 c = bezier(t, p0, p1, p2, p3);
+    arc = stubPx + t * len;
+    if (k == 0) { c = e0; arc = 0.0; }
+    if (k == N + 2) { c = e3; arc = stubPx + len + stubPx; }
+    pos = c + n * side * margin * px;
     across = side * margin;
-    arc = t * len;
     dashed = float((a_flags & 1u) != 0u);
   } else {
     int m = id - CURVE_VERTS - 1;
-    int e = m / 24;
-    int q = (m % 24) / 6;
+    int e = m / 12;
+    int q = (m % 12) / 6;
     int j = m % 6;
     int c = min(max(j - 1, 0), 3);
-    vec2 end = e == 0 ? p0 : p3;
+    vec2 end = e == 0 ? e0 : e3;
     float s = e == 0 ? sA : sB;
     uint many = e == 0 ? 2u : 8u;
     uint one = e == 0 ? 4u : 16u;
@@ -142,13 +173,13 @@ void main() {
     vec2 b = end;
     if (isFar) {
       // Markers are degenerate: a == b == end.
-    } else if (q < 3 && (a_flags & many) != 0u) {
-      // Crow's foot: three strokes from a point on the line to the card edge.
-      a = end + vec2(0.0, float(q - 1) * 0.625 * MARK * px);
-      b = end + vec2(s * MARK * px, 0.0);
-    } else if (q == 3 && (a_flags & one) != 0u) {
-      a = end + vec2(s * 0.75 * MARK * px, -0.625 * MARK * px);
-      b = end + vec2(s * 0.75 * MARK * px, 0.625 * MARK * px);
+    } else if ((a_flags & many) != 0u) {
+      // Crow's foot: two strokes from the apex on the line to either side of the line on the card edge (the stub is the third).
+      a = end + vec2(0.0, (q == 0 ? -${MANY_SPREAD.toFixed(1)} : ${MANY_SPREAD.toFixed(1)}) * K);
+      b = end + vec2(s * ${MANY_LEN.toFixed(1)} * K, 0.0);
+    } else if (q == 0 && (a_flags & one) != 0u) {
+      a = end + vec2(s * ${ONE_X.toFixed(1)} * K, -${ONE_SPREAD.toFixed(1)} * K);
+      b = end + vec2(s * ${ONE_X.toFixed(1)} * K, ${ONE_SPREAD.toFixed(1)} * K);
     }
     vec2 d = b - a;
     vec2 n = length(d) > 0.0 ? normalize(vec2(-d.y, d.x)) : vec2(0.0);
@@ -405,7 +436,7 @@ export class Renderer {
   private tableData = new Float32Array(0);
   private atlasTex: WebGLTexture;
   private atlasVersion = -1;
-  private layers: Partial<Record<"groupRects" | "groupLabels" | "lines" | "shadows" | "rects" | "glyphs" | "labels" | "badgeRects" | "badgeGlyphs" | "overlay", Layer>> = {};
+  private layers: Partial<Record<"groupRects" | "groupLabels" | "lines" | "shadows" | "rects" | "rowBands" | "glyphs" | "labels" | "badgeRects" | "badgeGlyphs" | "overlay", Layer>> = {};
   private scene: Scene | null = null;
   /** Index of a line instance drawn highlighted on top of the other lines (a selected relationship). */
   highlightLine: number | null = null;
@@ -497,6 +528,14 @@ export class Renderer {
     else if (this.layers.overlay) this.layers.overlay.count = 0;
   }
 
+  /** Bands over the endpoint rows of the selected relationship (slot-attached rects; `slots[i]` is the table of rect `i`). */
+  setRowBands(b: { rects: Instances; slots: number[] } | null) {
+    this.bandSlots = b ? b.slots : [];
+    if (b) this.layers.rowBands = this.layer("rect", b.rects, this.layers.rowBands);
+    else if (this.layers.rowBands) this.layers.rowBands.count = 0;
+  }
+  private bandSlots: number[] = [];
+
   /** Comment badges (slot-attached, drawn over the cards); `null` removes them. */
   setBadges(b: { rects: Instances; glyphs: Instances } | null) {
     if (b) {
@@ -575,10 +614,10 @@ export class Renderer {
     gl.clear(gl.COLOR_BUFFER_BIT);
 
     const view = [camera.x, camera.y, camera.zoom, this.dpr] as const;
-    const { groupRects, groupLabels, lines, shadows, rects, glyphs, labels } = this.layers;
+    const { groupRects, groupLabels, lines, shadows, rects, rowBands, glyphs, labels } = this.layers;
     // Far level of detail: row text is replaced by the table labels (the other one is not even submitted).
     const far = camera.zoom < FAR_ZOOM;
-    for (const layer of [groupRects, groupLabels, lines, shadows, rects, far ? labels : glyphs]) {
+    for (const layer of [groupRects, groupLabels, lines, shadows, rects, rowBands, far ? labels : glyphs]) {
       if (layer && layer.count > 0) {
         // With a focused selection the lines of the selection are drawn over the dimmed ones.
         if (layer === lines && this.focus) {
@@ -606,6 +645,8 @@ export class Renderer {
         const r0 = this.scene.rectStart[first]!;
         const g0 = starts[first]!;
         this.draw(rects, view, r0, this.scene.rectStart[end]! - r0);
+        // Row bands of the cards just redrawn on top.
+        if (rowBands) for (let k = 0; k < this.bandSlots.length; k++) if (this.bandSlots[k]! >= first && this.bandSlots[k]! < end) this.draw(rowBands, view, k, 1);
         this.draw(text, view, g0, starts[end]! - g0);
         i = j;
       }

@@ -2,7 +2,7 @@
 
 exports[`buildSvg > draws cards, rows, icons, group, lines and markers 1`] = `
 "<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="712" height="499" viewBox="-76 -106 712 499">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="738" height="506" viewBox="-102 -106 738 506">
 <defs>
 <style>
 .s0{fill:#6e7781;fill-opacity:0.07;stroke:#6e7781;stroke-opacity:0.55;stroke-width:1}
@@ -34,13 +34,13 @@ exports[`buildSvg > draws cards, rows, icons, group, lines and markers 1`] = `
 <symbol id="i-braces" viewBox="0 0 32 32"><path fill="none" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" d="M14 3.5Q9.5 3.5 9.5 8V12.5Q9.5 16 5 16Q9.5 16 9.5 19.5V24Q9.5 28.5 14 28.5M18 3.5Q22.5 3.5 22.5 8V12.5Q22.5 16 27 16Q22.5 16 22.5 19.5V24Q22.5 28.5 18 28.5"/></symbol>
 <symbol id="i-note" viewBox="0 0 32 32"><path fill-rule="evenodd" stroke="none" d="M7 3.5H25A5 5 0 0 1 30 8.5V18.5A5 5 0 0 1 25 23.5H7A5 5 0 0 1 2 18.5V8.5A5 5 0 0 1 7 3.5zM7 9H25V11.6H7zM7 15H18V17.6H7z"/><path stroke="none" d="M8 22L7 30L16 23z"/></symbol>
 <symbol id="i-dot" viewBox="0 0 32 32"><circle cx="16" cy="16" r="8" stroke="none"/></symbol>
-<path id="m-many" d="M0-5L8 0M0 0H8M0 5L8 0"/>
-<path id="m-one" d="M6-5V5"/>
-<filter id="shadow" filterUnits="userSpaceOnUse" x="-76" y="-106" width="712" height="499"><feGaussianBlur stdDeviation="6"/></filter>
+<path id="m-many" d="M0-6L12 0L0 6"/>
+<path id="m-one" d="M9-5V5"/>
+<filter id="shadow" filterUnits="userSpaceOnUse" x="-102" y="-106" width="738" height="506"><feGaussianBlur stdDeviation="6"/></filter>
 </defs>
-<rect class="sl" x="-76" y="-106" width="712" height="499"/>
+<rect class="sl" x="-102" y="-106" width="738" height="506"/>
 <g><rect class="s0" x="-27.5" y="-57.5" width="615" height="186" rx="11.5"/><text class="s1" x="-14" y="-34">Core &amp; &lt;more&gt;</text></g>
-<g fill="none" stroke-width="1.5"><path class="s2" d="M400 56C304 56 256 36 160 36"/><use xlink:href="#m-many" class="s2" transform="translate(400 56) scale(-1 1)"/><use xlink:href="#m-one" class="s2" x="160" y="36"/><path class="s4" d="M160 36C200 36 200 336 160 336"/><use xlink:href="#m-one" class="s3" x="160" y="36"/><use xlink:href="#m-one" class="s3" x="160" y="336"/></g>
+<g fill="none" stroke-width="1.5"><path class="s2" d="M400 56L384 56C280 56 280 36 176 36L160 36"/><use xlink:href="#m-many" class="s2" transform="translate(400 56) scale(-1 1)"/><use xlink:href="#m-one" class="s2" x="160" y="36"/><path class="s4" d="M0 36L-16 36C-66 36 -66 336 -16 336L0 336"/><use xlink:href="#m-one" class="s3" transform="translate(0 36) scale(-1 1)"/><use xlink:href="#m-one" class="s3" transform="translate(0 336) scale(-1 1)"/></g>
 <g filter="url(#shadow)" class="sm"><rect x="0" y="2" width="160" height="63" rx="8"/><rect x="400" y="22" width="160" height="81" rx="8"/><rect x="0" y="302" width="160" height="45" rx="8"/></g>
 <g><g transform="translate(0 0)"><rect class="s6" x="0" y="0" width="160" height="63" rx="8"/><path class="s7" d="M0 27V8a8 8 0 0 1 8-8h144a8 8 0 0 1 8 8V27z"/><path class="s8" d="M1.76 3A8 8 0 0 1 8 0h144A8 8 0 0 1 158.24 3z"/><path class="s9" d="M0 26.5H160"/><path class="s5" d="M8 45H152"/><use xlink:href="#i-note" class="sa" x="141.5" y="8" width="11" height="11"/><text class="sb" x="8" y="17.7">users</text><use xlink:href="#i-key" class="sc" x="8" y="31" width="10" height="10"/><text class="sd" x="152" y="39.6">int</text><text class="se" x="23" y="40">id</text><text class="sd" x="152" y="57.6">text</text><text class="sf" x="23" y="58">name</text><rect class="s9" x=".5" y=".5" width="159" height="62" rx="7.5"/></g><g transform="translate(400 20)"><rect class="s6" x="0" y="0" width="160" height="81" rx="8"/><path class="s7" d="M0 27V8a8 8 0 0 1 8-8h144a8 8 0 0 1 8 8V27z"/><path class="s8" d="M1.76 3A8 8 0 0 1 8 0h144A8 8 0 0 1 158.24 3z"/><path class="s9" d="M0 26.5H160"/><path class="s5" d="M8 45H152M8 63H152"/><text class="sb" x="8" y="17.7">posts</text><use xlink:href="#i-key" class="sc" x="8" y="31" width="10" height="10"/><text class="sd" x="152" y="39.6">int</text><text class="se" x="23" y="40">id</text><use xlink:href="#i-link" class="sg" x="8" y="49" width="10" height="10"/><text class="sd" x="152" y="57.6">int</text><text class="sf" x="23" y="58">user_id</text><use xlink:href="#i-dot" class="sh" x="64.5" y="51.5" width="5" height="5"/><text class="sd" x="152" y="75.6">text</text><text class="sf" x="23" y="76">body</text><rect class="s9" x=".5" y=".5" width="159" height="80" rx="7.5"/></g><g transform="translate(0 300)"><rect class="s6" x="0" y="0" width="160" height="45" rx="8"/><path class="si" d="M0 27V8a8 8 0 0 1 8-8h144a8 8 0 0 1 8 8V27z"/><path class="s9" d="M0 26.5H160"/><use xlink:href="#i-braces" class="sj" x="8" y="8.25" width="10.5" height="10.5"/><text class="sb" x="23" y="17.7">meta</text><text class="sd" x="152" y="39.6">text</text><text class="sf" x="23" y="40">k</text><rect class="sk" x=".5" y=".5" width="159" height="44" rx="7.5"/></g></g>
 </svg>

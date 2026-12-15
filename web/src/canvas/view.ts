@@ -7,8 +7,8 @@ import type { Schema } from "../model";
 import { type BadgeSource, type PlacedBadge, buildBadges, hitBadge, placeBadges, rowAt } from "../render/badges";
 import { GlyphAtlas } from "../render/glyphs";
 import { type Camera, Renderer } from "../render/renderer";
-import { distanceToCurve, lineControlPoints } from "../render/lineGeometry";
-import { Builder, type Instances, LINE_WORDS, NO_SLOT, type Scene, buildGroups, buildLines, buildScene } from "../render/scene";
+import { distanceToCurve, lineControlPoints, lineScale } from "../render/lineGeometry";
+import { Builder, type Instances, LINE_WORDS, NO_SLOT, type Scene, buildGroups, buildLines, buildRowBands, buildScene } from "../render/scene";
 import type { Highlights } from "../render/highlights";
 import type { DiagramSnapshot } from "../export/snapshot";
 import { type Theme, light, rgba } from "../render/theme";
@@ -242,6 +242,7 @@ export class View {
     let bestD = LINE_HIT_PX / this.camera.zoom;
     const a = { x: 0, y: 0, w: 0 };
     const b = { x: 0, y: 0, w: 0 };
+    const ls = lineScale(this.camera.zoom);
     for (let k = 0; k < lines.count; k++) {
       const i = k * LINE_WORDS;
       const sa = lines.u32[i]!;
@@ -252,7 +253,7 @@ export class View {
       b.x = pos[sb * 2]!;
       b.y = pos[sb * 2 + 1]!;
       b.w = s.sizes[sb * 2]!;
-      const d = distanceToCurve(lineControlPoints(a, b, lines.f32[i + 1]!, lines.f32[i + 3]!, sa === sb), x, y, bestD);
+      const d = distanceToCurve(lineControlPoints(a, b, lines.f32[i + 1]!, lines.f32[i + 3]!, sa === sb, ls), x, y, bestD);
       if (d < bestD) {
         bestD = d;
         best = k;
@@ -551,6 +552,13 @@ export class View {
     this.renderer.setLines(this.lines);
     const k = this.selectedRef === null ? -1 : this.lineRefs.indexOf(this.selectedRef);
     this.renderer.highlightLine = k < 0 ? null : k;
+    this.updateBands();
+  }
+
+  /** Accent bands over the endpoint rows of the selected relationship. */
+  private updateBands() {
+    const { schema, scene, selectedRef } = this;
+    this.renderer.setRowBands(schema && scene && selectedRef !== null ? buildRowBands(schema, scene, this.renderer.theme, selectedRef) : null);
   }
 
   private setRef(ref: number | null) {
@@ -558,6 +566,7 @@ export class View {
     this.selectedRef = ref;
     const k = ref === null ? -1 : this.lineRefs.indexOf(ref);
     this.renderer.highlightLine = k < 0 ? null : k;
+    this.updateBands();
     this.applyFocus();
     this.invalidate();
     this.onRefChange?.(ref);

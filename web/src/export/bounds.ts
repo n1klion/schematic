@@ -2,7 +2,7 @@
 // badges) plus a margin.
 
 import { placeBadges } from "../render/badges";
-import { bezierAt } from "../render/lineGeometry";
+import { STUB, bezierAt } from "../render/lineGeometry";
 import { groupBoxes } from "../render/scene";
 import { EXPORT_PADDING } from "./options";
 import { type DiagramSnapshot, lineGeometry, slotSizes } from "./snapshot";
@@ -15,7 +15,7 @@ export interface Rect {
 }
 
 /** Cardinality markers reach this far from a card's edge, world units. */
-export const MARKER_REACH = 8;
+export const MARKER_REACH = STUB;
 const CURVE_SAMPLES = 24;
 
 /** The box around everything drawn, or null for an empty diagram. */
@@ -40,7 +40,7 @@ export function contentBounds(s: DiagramSnapshot, opts: { badges: boolean }): Re
       const [x, y] = bezierAt(l.cp, k / CURVE_SAMPLES);
       add(x, y);
     }
-    for (const [x, y] of [[l.cp[0]!, l.cp[1]!], [l.cp[6]!, l.cp[7]!]] as const) add(x - MARKER_REACH, y - MARKER_REACH, 2 * MARKER_REACH, 2 * MARKER_REACH);
+    for (const [x, y] of [l.from, l.to] as const) add(x - MARKER_REACH, y - MARKER_REACH, 2 * MARKER_REACH, 2 * MARKER_REACH);
   }
   if (opts.badges) {
     for (const b of placeBadges(s.badges, sizes, s.atlas)) add(s.positions[b.slot * 2]! + b.rect.x, s.positions[b.slot * 2 + 1]! + b.rect.y, b.rect.w, b.rect.h);

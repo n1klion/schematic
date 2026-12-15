@@ -42,6 +42,7 @@ import {
   mixColor,
 } from "../render/scene";
 import { measureText } from "../render/glyphs";
+import { MANY_LEN, MANY_SPREAD, ONE_SPREAD, ONE_X } from "../render/lineGeometry";
 import { type Theme, rgba } from "../render/theme";
 import { exportBounds } from "./bounds";
 import { EXPORT_PADDING, SHADOW_MAX_TABLES } from "./options";
@@ -61,9 +62,9 @@ export interface SvgOptions {
 /** Dash and gap of non-reference lines, world units (the canvas' 6 / 4). */
 const LINE_DASH = "6 4";
 const LINE_WIDTH = 1.5;
-/** Crow's foot: three strokes fan from the card edge into the line; a bar marks "one". */
-const MANY_PATH = "M0-5L8 0M0 0H8M0 5L8 0";
-const ONE_PATH = "M6-5V5";
+/** Crow's foot: two strokes fan from the card edge into the line (the stub is the third); a bar marks "one". */
+const MANY_PATH = `M0-${MANY_SPREAD}L${MANY_LEN} 0L0 ${MANY_SPREAD}`;
+const ONE_PATH = `M${ONE_X}-${ONE_SPREAD}V${ONE_SPREAD}`;
 /** Share of a header's top half that is lighter (see `buildScene`). */
 
 /** Fonts with the fallbacks of other platforms (the canvas draws with the first available of the system stack). */
@@ -195,14 +196,14 @@ export function buildSvg(s: DiagramSnapshot, o: SvgOptions): string | null {
     const solid = st.cls(paint("stroke", color));
     const dashed = r.kind !== "reference";
     const c = l.cp;
-    lines.push(`<path class="${dashed ? st.cls(`${paint("stroke", color)};stroke-dasharray:${LINE_DASH}`) : solid}" d="M${num(c[0]!)} ${num(c[1]!)}C${num(c[2]!)} ${num(c[3]!)} ${num(c[4]!)} ${num(c[5]!)} ${num(c[6]!)} ${num(c[7]!)}"/>`);
+    lines.push(`<path class="${dashed ? st.cls(`${paint("stroke", color)};stroke-dasharray:${LINE_DASH}`) : solid}" d="M${num(l.from[0])} ${num(l.from[1])}L${num(c[0]!)} ${num(c[1]!)}C${num(c[2]!)} ${num(c[3]!)} ${num(c[4]!)} ${num(c[5]!)} ${num(c[6]!)} ${num(c[7]!)}L${num(l.to[0])} ${num(l.to[1])}"/>`);
     const marker = (card: { cardinality: string }, x: number, y: number, side: number) => {
       if (card.cardinality !== "many" && card.cardinality !== "one") return;
       const at = side > 0 ? `x="${num(x)}" y="${num(y)}"` : `transform="translate(${num(x)} ${num(y)}) scale(-1 1)"`;
       lines.push(`<use xlink:href="#${card.cardinality === "many" ? "m-many" : "m-one"}" class="${solid}" ${at}/>`);
     };
-    marker(r.from, c[0]!, c[1]!, l.fromSide);
-    marker(r.to, c[6]!, c[7]!, l.toSide);
+    marker(r.from, l.from[0], l.from[1], l.fromSide);
+    marker(r.to, l.to[0], l.to[1], l.toSide);
   }
 
   // ---- cards

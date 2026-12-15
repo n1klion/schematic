@@ -657,3 +657,41 @@ export function buildLines(schema: Schema, scene: Scene, theme: Theme, refs?: nu
   }
   return lines;
 }
+
+/** Row band of a selected relationship: inset from the card edge, and its corner radius (MongoGram `updateRowHighlights`). */
+const BAND_INSET = 3;
+const BAND_RADIUS = 5;
+
+/**
+ * Accent-tinted bands with a 1 px accent outline over the endpoint rows of ref `ref` (a schema index), attached to
+ * the two tables' slots so they follow dragging. `slots[i]` is the table slot of rect `i`. Null when there is nothing to mark.
+ */
+export function buildRowBands(schema: Schema, scene: Scene, theme: Theme, ref: number): { rects: Instances; slots: number[] } | null {
+  const r = schema.refs[ref];
+  if (!r) return null;
+  const rects = new Instances(RECT_WORDS, 4);
+  const slots: number[] = [];
+  const fill = rgba(theme.selection, theme.dark ? 0.28 : 0.16);
+  const stroke = rgba(theme.selection, 0.6);
+  for (const e of [r.from, r.to]) {
+    const slot = scene.tables.indexOf(e.table);
+    if (slot < 0) continue;
+    for (const c of e.columns) {
+      if (c >= (schema.tables[e.table]?.columns.length ?? 0)) continue;
+      const i = rects.push();
+      const { f32, u32 } = rects;
+      f32[i] = BAND_INSET;
+      f32[i + 1] = HEADER + c * ROW + 1;
+      f32[i + 2] = scene.sizes[slot * 2]! - 2 * BAND_INSET;
+      f32[i + 3] = ROW - 2;
+      u32[i + 4] = fill;
+      u32[i + 5] = stroke;
+      f32[i + 6] = BAND_RADIUS;
+      u32[i + 7] = slot;
+      u32[i + 8] = 0;
+      u32[i + 9] = 0;
+      slots.push(slot);
+    }
+  }
+  return slots.length > 0 ? { rects, slots } : null;
+}
