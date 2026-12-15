@@ -2,7 +2,7 @@
 // (one texel per slot), so moving or selecting a table is a single texel upload.
 
 import { SDF_SIZE, type GlyphAtlas } from "./glyphs";
-import { GLYPH_WORDS, type Instances, LINE_WORDS, RECT_WORDS, type Scene } from "./scene";
+import { FAR_ZOOM, GLYPH_WORDS, type Instances, LABEL_WORDS, LINE_WORDS, RECT_WORDS, type Scene } from "./scene";
 import { type Theme, rgbaFloat } from "./theme";
 
 export interface Camera {
@@ -18,6 +18,8 @@ const MIN_TEXT_PX = 3.5;
 /** Segments per line curve. */
 const LINE_SEGMENTS = 32;
 /** Curve strip, one bridging vertex, then 2 ends x 4 marker quads x 6 vertices. */
+/** Below this zoom lines lose their cardinality markers and shrink to 1 CSS px. */
+const LINE_FAR_ZOOM = 0.15;
 const LINE_VERTICES = 2 * (LINE_SEGMENTS + 1) + 1 + 2 * 4 * 6;
 
 const COMMON = /* glsl */ `#version 300 es
@@ -42,6 +44,8 @@ const int N = ${LINE_SEGMENTS};
 const int CURVE_VERTS = 2 * (N + 1);
 const float GAP = 24.0;        // horizontal gap that makes two tables "side by side", world units
 const float MARK = 8.0;        // marker size, CSS px
+const float FADE_ZOOM = ${FAR_ZOOM.toFixed(3)};   // lines fade out below this
+const float FAR_ZOOM = ${LINE_FAR_ZOOM.toFixed(3)};   // below this: no markers, thin lines
 in uint a_slotA;
 in float a_rowA;
 in uint a_slotB;
@@ -70,7 +74,8 @@ void main() {
   float zoom = u_view.z;
   float px = 1.0 / zoom;   // one CSS pixel in world units
   bool hi = ta.z > 0.5 || tb.z > 0.5;
-  float hw = hi ? 1.25 : 0.75;   // half width, CSS px
+  bool isFar = zoom < FAR_ZOOM;
+  float hw = hi ? 1.25 : (isFar ? 0.5 : 0.75);   // half width, CSS px
   float margin = hw + 1.0;       // room for antialiasing
 
   // Exit sides: +1 leaves through the right edge, -1 through the left.
@@ -118,7 +123,9 @@ void main() {
     uint one = e == 0 ? 4u : 16u;
     vec2 a = end;
     vec2 b = end;
-    if (q < 3 && (a_flags & many) != 0u) {
+    if (isFar) {
+      // Markers are degenerate: a == b == end.
+    } else if (q < 3 && (a_flags & many) != 0u) {
       // Crow's foot: three strokes from a point on the line to the card edge.
       a = end + vec2(0.0, float(q - 1) * 0.625 * MARK * px);
       b = end + vec2(s * MARK * px, 0.0);
@@ -138,6 +145,8 @@ void main() {
   v_half = hw;
   v_dashed = dashed;
   vec4 col = hi ? u_selection : a_color;
+  float fade = hi ? 1.0 : mix(0.25, 1.0, smoothstep(0.05, FADE_ZOOM, zoom));
+  col.a *= fade;
   v_color = vec4(col.rgb * col.a, col.a);
 }`;
 
@@ -169,6 +178,8 @@ in vec4 a_fill;
 in vec4 a_stroke;
 in float a_radius;
 in uint a_slot;
+in vec4 a_tint;
+uniform float u_farZoom;
 out vec2 v_p;
 out vec2 v_half;
 out float v_radius;
@@ -186,7 +197,8 @@ void main() {
   v_p = (local - size * 0.5) * zoom;   // CSS pixels from the rect center
   v_half = size * 0.5 * zoom;
   v_radius = min(a_radius * zoom, min(v_half.x, v_half.y));
-  v_fill = vec4(a_fill.rgb * a_fill.a, a_fill.a);
+  vec3 fillRgb = zoom < u_farZoom ? mix(a_fill.rgb, a_tint.rgb, a_tint.a) : a_fill.rgb;
+  v_fill = vec4(fillRgb * a_fill.a, a_fill.a);
   vec4 stroke = selected ? vec4(0.184, 0.435, 0.922, 1.0) : a_stroke;
   v_stroke = vec4(stroke.rgb * stroke.a, stroke.a);
   v_strokeWidth = selected ? 2.0 : 1.0;
@@ -235,6 +247,31 @@ void main() {
   v_color = vec4(a_color.rgb * a_color.a, a_color.a);
 }`;
 
+const LABEL_VS = /* glsl */ `${COMMON}
+in vec2 a_corner;
+in vec4 a_pos;      // anchor x, y, offset dx, dy
+in float a_scale;
+in uvec4 a_uv;      // atlas x, y, w, h in texels
+in vec4 a_color;
+in uint a_slot;
+in vec4 a_lim;      // minPx, maxK, zoomMin, zoomMax
+uniform vec2 u_atlasSize;
+out vec2 v_uv;
+out vec4 v_color;
+void main() {
+  float zoom = u_view.z;
+  if (zoom < a_lim.z || zoom >= a_lim.w) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
+  float k = clamp(a_lim.x / (a_scale * ${SDF_SIZE}.0 * zoom), 1.0, max(1.0, a_lim.y));
+  vec4 t = tableData(a_slot);
+  vec2 size = vec2(a_uv.zw) * a_scale * k;
+  gl_Position = clip(a_pos.xy + t.xy + a_pos.zw * k + a_corner * size);
+  v_uv = (vec2(a_uv.xy) + a_corner * vec2(a_uv.zw)) / u_atlasSize;
+  v_color = vec4(a_color.rgb * a_color.a, a_color.a);
+}`;
+
 const GLYPH_FS = /* glsl */ `#version 300 es
 precision highp float;
 uniform sampler2D u_atlas;
@@ -259,20 +296,21 @@ interface Layer {
   buffer: WebGLBuffer;
   vao: WebGLVertexArrayObject;
   count: number;
-  kind: "rect" | "glyph" | "line";
+  kind: "rect" | "glyph" | "label" | "line";
 }
 
 export class Renderer {
   readonly gl: WebGL2RenderingContext;
   private rectProgram: Program;
   private glyphProgram: Program;
+  private labelProgram: Program;
   private lineProgram: Program;
   private corners: WebGLBuffer;
   private tableTex: WebGLTexture;
   private tableData = new Float32Array(0);
   private atlasTex: WebGLTexture;
   private atlasVersion = -1;
-  private layers: Partial<Record<"groupRects" | "groupGlyphs" | "lines" | "rects" | "glyphs" | "overlay", Layer>> = {};
+  private layers: Partial<Record<"groupRects" | "groupLabels" | "lines" | "rects" | "glyphs" | "labels" | "overlay", Layer>> = {};
   private scene: Scene | null = null;
   /** Slots drawn again on top of everything (the ones being dragged). */
   top: number[] = [];
@@ -290,6 +328,7 @@ export class Renderer {
     this.gl = gl;
     this.rectProgram = program(gl, RECT_VS, RECT_FS);
     this.glyphProgram = program(gl, GLYPH_VS, GLYPH_FS);
+    this.labelProgram = program(gl, LABEL_VS, GLYPH_FS);
     this.lineProgram = program(gl, LINE_VS, LINE_FS);
     this.corners = gl.createBuffer()!;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.corners);
@@ -324,6 +363,7 @@ export class Renderer {
     this.top = [];
     this.layers.rects = this.layer("rect", scene.rects, this.layers.rects);
     this.layers.glyphs = this.layer("glyph", scene.glyphs, this.layers.glyphs);
+    this.layers.labels = this.layer("label", scene.labels, this.layers.labels);
     const n = scene.tables.length;
     const rows = Math.max(1, Math.ceil(n / TABLE_TEX_WIDTH));
     this.tableData = new Float32Array(TABLE_TEX_WIDTH * rows * 4);
@@ -337,9 +377,9 @@ export class Renderer {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, TABLE_TEX_WIDTH, rows, 0, gl.RGBA, gl.FLOAT, this.tableData);
   }
 
-  setGroups(g: { rects: Instances; glyphs: Instances }) {
+  setGroups(g: { rects: Instances; labels: Instances }) {
     this.layers.groupRects = this.layer("rect", g.rects, this.layers.groupRects);
-    this.layers.groupGlyphs = this.layer("glyph", g.glyphs, this.layers.groupGlyphs);
+    this.layers.groupLabels = this.layer("label", g.labels, this.layers.groupLabels);
   }
 
   /** Rects drawn over everything in world coordinates (the marquee); `null` hides them. */
@@ -384,11 +424,15 @@ export class Renderer {
     gl.clear(gl.COLOR_BUFFER_BIT);
 
     const view = [camera.x, camera.y, camera.zoom, this.dpr] as const;
-    const { groupRects, groupGlyphs, lines, rects, glyphs } = this.layers;
-    for (const layer of [groupRects, groupGlyphs, lines, rects, glyphs]) {
+    const { groupRects, groupLabels, lines, rects, glyphs, labels } = this.layers;
+    // Far level of detail: row text is replaced by the table labels (the other one is not even submitted).
+    const far = camera.zoom < FAR_ZOOM;
+    for (const layer of [groupRects, groupLabels, lines, rects, far ? labels : glyphs]) {
       if (layer && layer.count > 0) this.draw(layer, view, 0, layer.count);
     }
-    if (this.scene && rects && glyphs) {
+    if (this.scene && rects && glyphs && labels) {
+      const text = far ? labels : glyphs;
+      const starts = far ? this.scene.labelStart : this.scene.glyphStart;
       // Runs of consecutive slots are drawn with one call each (selecting everything is a single run).
       const top = this.top;
       for (let i = 0; i < top.length; ) {
@@ -397,9 +441,9 @@ export class Renderer {
         const first = top[i]!;
         const end = top[j - 1]! + 1;
         const r0 = this.scene.rectStart[first]!;
-        const g0 = this.scene.glyphStart[first]!;
+        const g0 = starts[first]!;
         this.draw(rects, view, r0, this.scene.rectStart[end]! - r0);
-        this.draw(glyphs, view, g0, this.scene.glyphStart[end]! - g0);
+        this.draw(text, view, g0, starts[end]! - g0);
         i = j;
       }
     }
@@ -419,12 +463,13 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.tableTex);
     gl.uniform1i(p.uniforms.u_tables!, 0);
-    if (layer.kind === "glyph") {
+    if (layer.kind === "rect") gl.uniform1f(p.uniforms.u_farZoom!, FAR_ZOOM);
+    if (layer.kind === "glyph" || layer.kind === "label") {
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, this.atlasTex);
       gl.uniform1i(p.uniforms.u_atlas!, 1);
       gl.uniform2f(p.uniforms.u_atlasSize!, this.atlas.size, this.atlas.size);
-      gl.uniform1f(p.uniforms.u_minPx!, MIN_TEXT_PX);
+      if (layer.kind === "glyph") gl.uniform1f(p.uniforms.u_minPx!, MIN_TEXT_PX);
     }
     gl.bindVertexArray(layer.vao);
     if (first > 0) this.pointAttributes(layer, first);
@@ -439,7 +484,7 @@ export class Renderer {
   }
 
   private programOf(kind: Layer["kind"]): Program {
-    return kind === "rect" ? this.rectProgram : kind === "glyph" ? this.glyphProgram : this.lineProgram;
+    return kind === "rect" ? this.rectProgram : kind === "glyph" ? this.glyphProgram : kind === "label" ? this.labelProgram : this.lineProgram;
   }
 
   private layer(kind: Layer["kind"], inst: Instances, old?: Layer): Layer {
@@ -473,6 +518,7 @@ export class Renderer {
       attrib(gl, a.a_stroke!, 4, gl.UNSIGNED_BYTE, true, stride, o + 20);
       attrib(gl, a.a_radius!, 1, gl.FLOAT, false, stride, o + 24);
       attribInt(gl, a.a_slot!, 1, gl.UNSIGNED_INT, stride, o + 28);
+      attrib(gl, a.a_tint!, 4, gl.UNSIGNED_BYTE, true, stride, o + 32);
     } else if (layer.kind === "line") {
       const a = this.lineProgram.attribs;
       const stride = LINE_WORDS * 4;
@@ -483,6 +529,16 @@ export class Renderer {
       attrib(gl, a.a_rowB!, 1, gl.FLOAT, false, stride, o + 12);
       attrib(gl, a.a_color!, 4, gl.UNSIGNED_BYTE, true, stride, o + 16);
       attribInt(gl, a.a_flags!, 1, gl.UNSIGNED_INT, stride, o + 20);
+    } else if (layer.kind === "label") {
+      const a = this.labelProgram.attribs;
+      const stride = LABEL_WORDS * 4;
+      const o = first * stride;
+      attrib(gl, a.a_pos!, 4, gl.FLOAT, false, stride, o);
+      attrib(gl, a.a_scale!, 1, gl.FLOAT, false, stride, o + 16);
+      attribInt(gl, a.a_uv!, 4, gl.UNSIGNED_SHORT, stride, o + 20);
+      attrib(gl, a.a_color!, 4, gl.UNSIGNED_BYTE, true, stride, o + 28);
+      attribInt(gl, a.a_slot!, 1, gl.UNSIGNED_INT, stride, o + 32);
+      attrib(gl, a.a_lim!, 4, gl.FLOAT, false, stride, o + 36);
     } else {
       const a = this.glyphProgram.attribs;
       const stride = GLYPH_WORDS * 4;

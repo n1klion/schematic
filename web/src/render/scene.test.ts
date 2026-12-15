@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { Column, Endpoint, Ref, Schema, Table } from "../model";
 import { type Glyph, type GlyphSource, SDF_SIZE } from "./glyphs";
 import {
+  FAR_TINT,
+  FAR_ZOOM,
   GLYPH_WORDS,
   GROUP_PADDING,
   GROUP_TITLE,
@@ -9,7 +11,10 @@ import {
   LINE_DASHED,
   LINE_FROM_MANY,
   LINE_TO_ONE,
+  LABEL_WORDS,
   LINE_WORDS,
+  NO_SLOT,
+  RECT_WORDS,
   ROW,
   buildGroups,
   buildLines,
@@ -146,6 +151,56 @@ describe("buildScene", () => {
   });
 });
 
+describe("far level of detail", () => {
+  it("tints the card body with the header color and leaves the header strips untinted", () => {
+    const sizes = measureTables(small, atlas);
+    const sc = buildScene(small, new Uint32Array([0, 1, 2]), sizes, atlas, light);
+    expect(RECT_WORDS).toBe(9);
+    const tint = (r: number) => sc.rects.u32[r * RECT_WORDS + 8]!;
+    const head = rgba(light.header.postgres);
+    expect(tint(0) & 0xffffff).toBe(head & 0xffffff);
+    expect(tint(0) >>> 24).toBe(Math.round(FAR_TINT * 255));
+    expect(tint(1)).toBe(0);
+    expect(tint(2)).toBe(0);
+    // Table 2 is a view: its own header color.
+    expect(tint(6) & 0xffffff).toBe(rgba(light.header.view) & 0xffffff);
+  });
+
+  it("emits one centered far title per table that fits 90% of the card", () => {
+    const long = schemaOf([table("t", [col("id")]), table("t".repeat(100), [])]);
+    const sz = measureTables(long, atlas);
+    const sc = buildScene(long, new Uint32Array([0, 1]), sz, atlas, light);
+    expect(sc.labelStart.length).toBe(3);
+    for (let s = 0; s < 2; s++) {
+      const w = sc.sizes[s * 2]!;
+      const h = sc.sizes[s * 2 + 1]!;
+      const [a, e] = [sc.labelStart[s]!, sc.labelStart[s + 1]!];
+      expect(e).toBeGreaterThan(a);
+      let left = Infinity;
+      let right = -Infinity;
+      for (let g = a; g < e; g++) {
+        const i = g * LABEL_WORDS;
+        const l = sc.labels.f32;
+        expect(l[i]).toBe(w / 2);
+        expect(l[i + 1]).toBe(h / 2);
+        expect(l[i + 9]).toBe(11);
+        expect(l[i + 11]).toBe(0);
+        expect(l[i + 12]).toBeCloseTo(FAR_ZOOM, 6);
+        expect(sc.labels.u32[i + 8]).toBe(s);
+        left = Math.min(left, l[i + 2]!);
+        right = Math.max(right, l[i + 2]! + (SDF_SIZE / 2) * l[i + 4]!);
+      }
+      // Symmetric around the anchor, and enlarged by maxK it stays within 90% of the card.
+      expect(left + right).toBeCloseTo(0, 4);
+      const maxK = sc.labels.f32[a * LABEL_WORDS + 10]!;
+      expect(maxK).toBeGreaterThanOrEqual(1);
+      expect((right - left) * maxK).toBeLessThanOrEqual(w * 0.9 + 1e-4);
+    }
+    // The short title can grow far beyond 1x; the truncated one cannot.
+    expect(sc.labels.f32[10]).toBeGreaterThan(5);
+  });
+});
+
 describe("buildGroups", () => {
   it("wraps member tables with padding and a title strip", () => {
     const s = schemaOf(small.tables, [
@@ -164,7 +219,17 @@ describe("buildGroups", () => {
     expect(f[1]).toBe(50 - GROUP_PADDING - GROUP_TITLE);
     expect(f[2]).toBe(x1 + GROUP_PADDING - (100 - GROUP_PADDING));
     expect(f[3]).toBe(y1 + GROUP_PADDING - (50 - GROUP_PADDING - GROUP_TITLE));
-    expect(g.glyphs.count).toBe(1); // title "G"
+    expect(g.labels.count).toBe(1); // title "G"
+    // Anchored at the box top-left plus padding, always visible, large enlargement allowed.
+    const l = g.labels;
+    expect(l.f32[0]).toBe(f[0]! + 14);
+    expect(l.f32[1]).toBe(f[1]! + 10);
+    expect(l.u32[8]).toBe(NO_SLOT);
+    expect(l.f32[9]).toBe(13);
+    expect(l.f32[10]).toBeGreaterThan(1);
+    expect(l.f32[10]).toBeLessThanOrEqual(40);
+    expect(l.f32[11]).toBe(0);
+    expect(l.f32[12]).toBe(Infinity);
   });
 });
 

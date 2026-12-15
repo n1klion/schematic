@@ -17,8 +17,30 @@ export const RADIUS = 6;
 /** `slot` value for instances in world coordinates (not attached to a table). */
 export const NO_SLOT = 0xffffffff;
 
-export const RECT_WORDS = 8; // x y w h | fill | stroke | radius | slot
-export const GLYPH_WORDS = 7; // x y scale | u v | w h | color | slot
+/** Zoom below which the diagram switches to the far level of detail (row text is ~4 px here). */
+export const FAR_ZOOM = 0.35;
+/** Share of the tint color mixed into a card body at far zoom. */
+export const FAR_TINT = 0.25;
+/** Far-zoom table titles are enlarged up to this share of the card width. */
+const FAR_TITLE_FILL = 0.9;
+const FAR_TITLE_MIN_PX = 11;
+const GROUP_TITLE_PX = 14;
+const GROUP_TITLE_MIN_PX = 13;
+const GROUP_TITLE_MAX_K = 40;
+
+/** Rect instance (36 bytes): x y w h f32 @0 | fill rgba8 @16 | stroke rgba8 @20 | radius f32 @24 | slot u32 @28 |
+ * tint rgba8 @32. Tint rgb is mixed into the fill at far zoom by the tint alpha (0 = no tint). */
+export const RECT_WORDS = 9;
+/** Glyph instance (28 bytes): x y scale f32 @0 | atlas u v w h u16 @12 | color rgba8 @20 | slot u32 @24. */
+export const GLYPH_WORDS = 7;
+/**
+ * Label glyph instance (52 bytes), a glyph that keeps a minimum on-screen size and scales around its anchor:
+ * anchor x y f32 @0 | offset dx dy f32 @8 (base px, from the anchor) | scale f32 @16 (base px / SDF_SIZE) |
+ * atlas u v w h u16 @20 | color rgba8 @28 | slot u32 @32 | minPx f32 @36 | maxK f32 @40 | zoomMin f32 @44 |
+ * zoomMax f32 @48. Visible for zoomMin <= zoom < zoomMax; k = clamp(minPx / (basePx * zoom), 1, maxK).
+ * Anchor is table-local, or world when slot is NO_SLOT.
+ */
+export const LABEL_WORDS = 13;
 /** slotA | rowA | slotB | rowB | color | flags (see `LINE_*`). */
 export const LINE_WORDS = 6;
 export const LINE_DASHED = 1;
@@ -66,6 +88,7 @@ export class Instances {
 export class Builder {
   rects = new Instances(RECT_WORDS);
   glyphs: Instances;
+  labels = new Instances(LABEL_WORDS);
 
   /** Width in pixels of the string last returned by `fit`. */
   fitted = 0;
@@ -77,7 +100,7 @@ export class Builder {
     this.glyphs = new Instances(GLYPH_WORDS, glyphCapacity);
   }
 
-  rect(x: number, y: number, w: number, h: number, fill: number, stroke: number, radius: number, slot: number) {
+  rect(x: number, y: number, w: number, h: number, fill: number, stroke: number, radius: number, slot: number, tint = 0) {
     const i = this.rects.push();
     const { f32, u32 } = this.rects;
     f32[i] = x;
@@ -88,6 +111,55 @@ export class Builder {
     u32[i + 5] = stroke;
     f32[i + 6] = radius;
     u32[i + 7] = slot;
+    u32[i + 8] = tint;
+  }
+
+  /**
+   * Adds a label: `text` laid out from `(ox, oy)` (left end of the baseline, base px from the anchor). The layout
+   * is fixed; the renderer scales it around the anchor. Returns nothing: callers measure with `fit`/`measureText`.
+   */
+  label(
+    text: string,
+    ax: number,
+    ay: number,
+    ox: number,
+    oy: number,
+    px: number,
+    weight: Weight,
+    color: number,
+    slot: number,
+    minPx: number,
+    maxK: number,
+    zoomMin: number,
+    zoomMax: number,
+  ) {
+    const scale = px / SDF_SIZE;
+    let pen = ox;
+    for (let k = 0; k < text.length; k++) {
+      const cp = text.codePointAt(k)!;
+      if (cp > 0xffff) k++;
+      const g = this.atlas.glyph(cp, weight);
+      if (g.w > 0) {
+        const i = this.labels.push();
+        const v = this.labels; // `push` may have reallocated the views
+        v.f32[i] = ax;
+        v.f32[i + 1] = ay;
+        v.f32[i + 2] = pen + g.left * scale;
+        v.f32[i + 3] = oy + g.top * scale;
+        v.f32[i + 4] = scale;
+        v.u16[(i + 5) * 2] = g.u;
+        v.u16[(i + 5) * 2 + 1] = g.v;
+        v.u16[(i + 6) * 2] = g.w;
+        v.u16[(i + 6) * 2 + 1] = g.h;
+        v.u32[i + 7] = color;
+        v.u32[i + 8] = slot;
+        v.f32[i + 9] = minPx;
+        v.f32[i + 10] = maxK;
+        v.f32[i + 11] = zoomMin;
+        v.f32[i + 12] = zoomMax;
+      }
+      pen += g.advance * scale;
+    }
   }
 
   /** Draws `text` with its baseline at `y`; returns the pen position after it. */
@@ -180,9 +252,17 @@ export interface Scene {
   sizes: Float32Array;
   rects: Instances;
   glyphs: Instances;
+  /** Far-zoom table titles. */
+  labels: Instances;
   /** First instance of every slot, plus a final end entry: slot `s` owns `[start[s], start[s + 1])`. */
   rectStart: Uint32Array;
   glyphStart: Uint32Array;
+  labelStart: Uint32Array;
+}
+
+/** `color` with its alpha replaced by `alpha` (0..1). */
+function withAlpha(color: number, alpha: number): number {
+  return ((color & 0x00ffffff) | (Math.round(alpha * 255) << 24)) >>> 0;
 }
 
 export function headerColor(schema: Schema, t: Table, theme: Theme): number {
@@ -203,12 +283,14 @@ export function buildScene(schema: Schema, tables: Uint32Array, allSizes: Float6
   const sizes = new Float32Array(n * 2);
   const rectStart = new Uint32Array(n + 1);
   const glyphStart = new Uint32Array(n + 1);
+  const labelStart = new Uint32Array(n + 1);
   const card = rgba(theme.card);
   const border = rgba(theme.border);
   const titleColor = rgba(theme.title);
   const kindColor = rgba(theme.kind);
   const nameColor = rgba(theme.text);
   const typeColor = rgba(theme.muted);
+  const farColor = rgba(theme.text);
   const none = 0;
 
   for (let s = 0; s < n; s++) {
@@ -220,9 +302,10 @@ export function buildScene(schema: Schema, tables: Uint32Array, allSizes: Float6
     sizes[s * 2 + 1] = h;
     rectStart[s] = b.rects.count;
     glyphStart[s] = b.glyphs.count;
+    labelStart[s] = b.labels.count;
 
     const head = headerColor(schema, t, theme);
-    b.rect(0, 0, w, h, card, border, RADIUS, s);
+    b.rect(0, 0, w, h, card, border, RADIUS, s, withAlpha(head, FAR_TINT));
     b.rect(0, 0, w, HEADER, head, none, RADIUS, s);
     b.rect(0, HEADER / 2, w, HEADER / 2, head, none, 0, s);
 
@@ -234,6 +317,12 @@ export function buildScene(schema: Schema, tables: Uint32Array, allSizes: Float6
       titleMax -= kw + PAD;
     }
     b.text(b.fit(localName(t), titleMax, TITLE_PX, 1), PAD, 20, TITLE_PX, 1, titleColor, s);
+
+    // Far zoom: the title centered on the card, enlarged up to FAR_TITLE_FILL of its width.
+    const farMax = w * FAR_TITLE_FILL;
+    const farTitle = b.fit(localName(t), farMax, TITLE_PX, 1);
+    const farW = b.fitted;
+    b.label(farTitle, w / 2, h / 2, -farW / 2, TITLE_PX * 0.35, TITLE_PX, 1, farColor, s, FAR_TITLE_MIN_PX, Math.max(1, farMax / farW), 0, FAR_ZOOM);
 
     t.columns.forEach((c, i) => {
       const y = HEADER + i * ROW + 14;
@@ -248,11 +337,16 @@ export function buildScene(schema: Schema, tables: Uint32Array, allSizes: Float6
   }
   rectStart[n] = b.rects.count;
   glyphStart[n] = b.glyphs.count;
-  return { tables, sizes, rects: b.rects, glyphs: b.glyphs, rectStart, glyphStart };
+  labelStart[n] = b.labels.count;
+  return { tables, sizes, rects: b.rects, glyphs: b.glyphs, labels: b.labels, rectStart, glyphStart, labelStart };
 }
 
 export const GROUP_PADDING = 28;
 export const GROUP_TITLE = 30;
+
+function clampK(k: number): number {
+  return Math.min(GROUP_TITLE_MAX_K, Math.max(1, k));
+}
 
 /** Group boxes around their member tables, in world coordinates. Rebuilt whenever tables move. */
 export function buildGroups(
@@ -261,7 +355,7 @@ export function buildGroups(
   positions: Float32Array,
   atlas: GlyphSource,
   theme: Theme,
-): { rects: Instances; glyphs: Instances } {
+): { rects: Instances; labels: Instances } {
   const b = new Builder(atlas);
   const slotOf = new Map<number, number>();
   scene.tables.forEach((t, s) => slotOf.set(t, s));
@@ -287,9 +381,12 @@ export function buildGroups(
     y0 -= GROUP_PADDING + GROUP_TITLE;
     y1 += GROUP_PADDING;
     b.rect(x0, y0, x1 - x0, y1 - y0, rgba(color, 0.07), rgba(color, 0.55), 12, NO_SLOT);
-    b.text(g.name, x0 + 14, y0 + 24, 14, 1, rgba(color), NO_SLOT);
+    // The title hangs from the top-left corner and grows from it, up to the box width.
+    const title = b.fit(g.name, Math.max(1, x1 - x0 - 28), GROUP_TITLE_PX, 1);
+    const maxK = clampK((x1 - x0 - 28) / Math.max(1, b.fitted));
+    b.label(title, x0 + 14, y0 + 10, 0, 14, GROUP_TITLE_PX, 1, rgba(color), NO_SLOT, GROUP_TITLE_MIN_PX, maxK, 0, Infinity);
   }
-  return { rects: b.rects, glyphs: b.glyphs };
+  return { rects: b.rects, labels: b.labels };
 }
 
 /** Y of the attachment point of a line end inside the card: the first column's row, or the header center. */
