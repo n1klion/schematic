@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Schematic API</title>
+<style>
+  body { font: 14px/1.5 system-ui, sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; color: #1b1f24; }
+  h1 { margin-bottom: 0; }
+  h2 { margin-top: 2rem; border-bottom: 1px solid #d0d7de; text-transform: capitalize; }
+  details { border: 1px solid #d0d7de; border-radius: 6px; margin: .4rem 0; padding: .3rem .6rem; }
+  summary { cursor: pointer; font-family: ui-monospace, monospace; }
+  .m { display: inline-block; min-width: 4.5rem; font-weight: 700; text-transform: uppercase; }
+  .get .m { color: #0969da; } .post .m { color: #1a7f37; } .put .m, .patch .m { color: #9a6700; } .delete .m { color: #cf222e; }
+  .s { font-family: system-ui, sans-serif; color: #57606a; margin-left: .5rem; }
+  pre { background: #f6f8fa; padding: .6rem; overflow: auto; border-radius: 6px; }
+  code { background: #f6f8fa; padding: 0 .2rem; border-radius: 3px; }
+  h4 { margin: .8rem 0 .2rem; }
+</style>
+</head>
+<body>
+<h1 id="title">Schematic API</h1>
+<p id="intro">Loading <a href="/api/openapi.json">/api/openapi.json</a>...</p>
+<div id="out"></div>
+<script>
+(async () => {
+  const el = (tag, props, ...kids) => {
+    const e = Object.assign(document.createElement(tag), props || {});
+    e.append(...kids);
+    return e;
+  };
+  const spec = await (await fetch("/api/openapi.json")).json();
+  // Inline local $refs one level at a time, so schemas read as plain JSON; cycles stop at depth 6.
+  const deref = (v, depth = 0) => {
+    if (Array.isArray(v)) return v.map((x) => deref(x, depth));
+    if (v && typeof v === "object") {
+      if (v.$ref && depth < 6) {
+        const target = v.$ref.replace(/^#\//, "").split("/").reduce((o, k) => o && o[k], spec);
+        return deref(target, depth + 1);
+      }
+      return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deref(x, depth)]));
+    }
+    return v;
+  };
+  const json = (v) => el("pre", { textContent: JSON.stringify(deref(v), null, 2) });
+  document.title = spec.info.title;
+  document.getElementById("title").textContent = `${spec.info.title} ${spec.info.version}`;
+  document.getElementById("intro").textContent = spec.info.description;
+  const out = document.getElementById("out");
+  const byTag = {};
+  for (const [path, item] of Object.entries(spec.paths))
+    for (const [method, op] of Object.entries(item))
+      (byTag[op.tags?.[0] ?? "other"] ??= []).push({ path, method, op, shared: item.parameters || [] });
+  for (const tag of (spec.tags || []).map((t) => t.name).filter((t) => byTag[t])) {
+    out.append(el("h2", { textContent: tag }));
+    for (const { path, method, op, shared } of byTag[tag]) {
+      const d = el("details", { className: method });
+      d.append(el("summary", {}, el("span", { className: "m", textContent: method }), path,
+        el("span", { className: "s", textContent: op.summary || "" })));
+      d.append(el("p", {}, el("code", { textContent: op.operationId }), " " + (op.description || "")));
+      const sec = (op.security || []).map((s) => Object.keys(s).join("+") || "none");
+      d.append(el("p", { textContent: "Auth: " + (sec.length ? sec.join(" or ") : "none") }));
+      const params = deref([...shared, ...(op.parameters || [])]);
+      if (params.length) {
+        d.append(el("h4", { textContent: "Parameters" }));
+        d.append(el("ul", {}, ...params.map((p) => el("li", {},
+          el("code", { textContent: `${p.name} (${p.in}${p.required ? ", required" : ""})` }),
+          " " + (p.description || "") + " " + JSON.stringify(p.schema)))));
+      }
+      const body = op.requestBody?.content?.["application/json"]?.schema;
+      if (body) { d.append(el("h4", { textContent: "Request body" })); d.append(json(body)); }
+      d.append(el("h4", { textContent: "Responses" }));
+      for (const [code, r] of Object.entries(deref(op.responses))) {
+        d.append(el("p", {}, el("b", { textContent: code }), " " + (r.description || "")));
+        const schema = r.content && Object.values(r.content)[0]?.schema;
+        if (schema && !/^[45]/.test(code)) d.append(json(schema));
+      }
+      out.append(d);
+    }
+  }
+})().catch((e) => { document.getElementById("intro").textContent = "Failed to load the spec: " + e; });
+</script>
+</body>
+</html>

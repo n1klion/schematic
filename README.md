@@ -71,7 +71,7 @@ pnpm --dir web dev    # Vite proxies /api to 127.0.0.1:8080
 ```
 
 Settings come from the environment: `DATABASE_URL` (required), `BIND` (default `127.0.0.1:8080`), `STATIC_DIR`
-(default `web/dist`) `RUST_LOG` (default `info`), `COOKIE_SECURE` (default `false`) and `ALLOW_SIGNUP` (default `true`). Check it with
+(default `web/dist`) `RUST_LOG` (default `info`), `COOKIE_SECURE` (default `false`) and `ALLOW_SIGNUP` (default `true`). Every response carries `X-Robots-Tag: noindex, nofollow` and `/robots.txt` disallows everything. Check it with
 `curl localhost:8080/api/health`.
 
 Accounts use email and password; the session is an `HttpOnly`, `SameSite=Lax` cookie (`schematic_session`, 30 days,
@@ -89,6 +89,25 @@ DATABASE_URL=postgres://schematic:schematic@127.0.0.1:5433/schematic cargo test 
 ```
 
 With the server running, `scripts/dev-seed.sh` creates a local development user (`dev@schematic.test` / `schematic-dev`).
+
+## API for agents
+
+Everything the web app does is available over REST. The OpenAPI 3.1 description is at `GET /api/openapi.json`
+(also `crates/server/openapi.json`), a browsable page at `GET /api/docs`, and the guide in
+[docs/api.md](docs/api.md). Authenticate with the session cookie from `POST /api/auth/login` (keep a cookie jar),
+or, for read-only access to one project, send a share link's token in the `X-Share-Token` header. Dedicated API
+tokens for agents come with the milestone "4 Agents".
+
+```sh
+H=http://127.0.0.1:8080
+curl -sc jar -H 'Content-Type: application/json' -d '{"email":"dev@schematic.test","password":"schematic-dev"}' $H/api/auth/login
+curl -sb jar $H/api/projects                                   # pick a project id
+curl -sb jar $H/api/projects/$P/files                          # pick a file id
+curl -sb jar $H/api/projects/$P/files/$F                       # text, version, diagnostics
+curl -sb jar -X PUT -H 'Content-Type: application/json' $H/api/projects/$P/files/$F \
+  -d '{"text":"postgres main { table t { id bigserial [pk] } }","base_version":1}'   # 409 + current_version if stale
+curl -sb jar -X POST -H 'Content-Type: application/json' $H/api/projects/$P/revisions -d '{"message":"Add t"}'
+```
 
 ## License
 

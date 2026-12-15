@@ -1,6 +1,7 @@
 # REST API
 
-JSON over HTTP under `/api`. An OpenAPI spec is planned (#28); until then this is the reference.
+JSON over HTTP under `/api`. The machine-readable OpenAPI 3.1 description is served at `GET /api/openapi.json` (source:
+`crates/server/openapi.json`) and a browsable page at `GET /api/docs`; this file is the guide.
 
 - **Auth**: a cookie session (`schematic_session`, `HttpOnly`), set by `signup` and `login`. Programmatic clients keep
   the cookie jar. Mutating requests with an `Origin` header must match the `Host`.
@@ -29,19 +30,20 @@ A stale `base_version` adds `"current_version": N` to the error object.
 
 | Method and path          | Body                          | Result                                  |
 | ------------------------ | ----------------------------- | --------------------------------------- |
-| `POST /api/auth/signup`  | `{email, name, password}`     | 201 `{user}` + cookie (403 if disabled) |
-| `POST /api/auth/login`   | `{email, password}`           | 200 `{user}` + cookie                   |
+| `POST /api/auth/signup`  | `{email, name, password}`     | 201 `{user}` + cookie (400 invalid, 403 if disabled, 409 email taken) |
+| `POST /api/auth/login`   | `{email, password}`           | 200 `{user}` + cookie (401 wrong email or password) |
 | `POST /api/auth/logout`  |                               | 204, clears the cookie                  |
 | `GET /api/auth/me`       |                               | 200 `{user}` or 401                     |
 
-`user` is `{id, email, name, created_at}`. Also `GET /api/health` and `GET /api/version`.
+`user` is `{id, email, name, created_at}`. Also `GET /api/health` (`{status, db}`, 503 when the database is down),
+`GET /api/version` (`{server, core}`), `GET /api/openapi.json` and `GET /api/docs`.
 
 ## Projects
 
 | Method and path               | Role     | Body / result                                                            |
 | ----------------------------- | -------- | ------------------------------------------------------------------------ |
 | `GET /api/projects`           | signed in | projects you are a member of, newest `updated_at` first                 |
-| `POST /api/projects`          | signed in | `{name, description?}` -> 201; you become owner; creates `schema.schm`  |
+| `POST /api/projects`          | signed in | `{name, description?}` -> 201 project (without counts); you become owner; creates `schema.schm`  |
 | `GET /api/projects/{id}`      | viewer   | project with your effective `role` (works with a share token)            |
 | `PATCH /api/projects/{id}`    | editor   | `{name?, description?}` -> project                                       |
 | `DELETE /api/projects/{id}`   | owner    | soft delete, 204                                                         |

@@ -10,7 +10,9 @@ mod routes;
 use std::time::Duration;
 
 use axum::Router;
-use axum::http::{HeaderValue, header};
+use axum::http::{HeaderName, HeaderValue, header};
+use axum::response::IntoResponse;
+use axum::routing::get;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use tower_http::compression::CompressionLayer;
@@ -19,6 +21,14 @@ use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::trace::TraceLayer;
 
 pub use config::Config;
+pub use routes::{OPENAPI, ROUTES};
+
+/// Served by the server itself, so crawlers are turned away even when `STATIC_DIR` has no `robots.txt`.
+const ROBOTS_TXT: &str = "User-agent: *\nDisallow: /\n";
+
+async fn robots() -> impl IntoResponse {
+    ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], ROBOTS_TXT)
+}
 
 /// Shared state of all handlers.
 #[derive(Clone)]
@@ -50,9 +60,15 @@ pub fn app(state: AppState) -> Router {
     Router::new()
         .nest("/api", routes::api())
         .nest_service("/assets", assets)
+        .route("/robots.txt", get(robots))
         .fallback_service(spa)
         .layer(no_cache)
         .layer(CompressionLayer::new())
         .layer(TraceLayer::new_for_http())
+        // Outermost, so it is on every response: API, SPA, assets, errors and 404s.
+        .layer(SetResponseHeaderLayer::overriding(
+            HeaderName::from_static("x-robots-tag"),
+            HeaderValue::from_static("noindex, nofollow"),
+        ))
         .with_state(state)
 }
