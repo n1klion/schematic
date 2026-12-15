@@ -5,7 +5,7 @@ use serde_json::json;
 
 /// Error returned by API handlers, rendered as `{"error": {"code": "...", "message": "..."}}`.
 #[derive(Debug, thiserror::Error)]
-#[allow(dead_code)] // Some variants are used by the upcoming project routes.
+#[allow(dead_code)]
 pub enum ApiError {
     #[error("{0}")]
     BadRequest(String),
@@ -19,6 +19,8 @@ pub enum ApiError {
     NotFound(String),
     #[error("{0}")]
     Conflict(String),
+    #[error("the file was changed by someone else: current version is {0}")]
+    StaleVersion(i64),
     #[error("service unavailable: {0}")]
     Unavailable(String),
     #[error("internal error")]
@@ -36,7 +38,7 @@ impl ApiError {
             Self::Unauthorized | Self::InvalidCredentials => (StatusCode::UNAUTHORIZED, "unauthorized"),
             Self::Forbidden(_) => (StatusCode::FORBIDDEN, "forbidden"),
             Self::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
-            Self::Conflict(_) => (StatusCode::CONFLICT, "conflict"),
+            Self::Conflict(_) | Self::StaleVersion(_) => (StatusCode::CONFLICT, "conflict"),
             Self::Unavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
             Self::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
         }
@@ -55,6 +57,10 @@ impl IntoResponse for ApiError {
         if let Self::Internal(err) = &self {
             tracing::error!("internal error: {err:#}");
         }
-        (status, Json(json!({ "error": { "code": code, "message": self.to_string() } }))).into_response()
+        let mut error = json!({ "code": code, "message": self.to_string() });
+        if let Self::StaleVersion(current) = &self {
+            error["current_version"] = json!(current);
+        }
+        (status, Json(json!({ "error": error }))).into_response()
     }
 }

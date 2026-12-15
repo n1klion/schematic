@@ -34,7 +34,8 @@ For agents (and people) editing schemas: [docs/writing-schemas.md](docs/writing-
 - `crates/server`: the `schematic-server` binary: axum REST API on Postgres (sqlx), also serves the web app.
 - `crates/wasm`: WebAssembly bindings of the core for the browser (runs in a Web Worker).
 - `spec`: the language description and example schemas, also parsed by the tests.
-- `docs`: guides; [docs/writing-schemas.md](docs/writing-schemas.md) is the one for agents.
+- `docs`: guides; [docs/writing-schemas.md](docs/writing-schemas.md) is the one for agents,
+  [docs/api.md](docs/api.md) is the REST API reference.
 
 ## Development
 

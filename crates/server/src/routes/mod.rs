@@ -1,5 +1,9 @@
 mod auth;
+mod files;
 mod health;
+mod members;
+mod projects;
+mod share;
 
 use axum::routing::get;
 use axum::{Router, middleware};
@@ -13,6 +17,11 @@ pub fn api() -> Router<AppState> {
         .route("/health", get(health::health))
         .route("/version", get(health::version))
         .nest("/auth", auth::routes())
+        .nest("/projects", projects::routes())
+        .nest("/projects/{id}/files", files::routes())
+        .nest("/projects/{id}/members", members::routes())
+        .nest("/projects/{id}/share-links", share::link_routes())
+        .nest("/share", share::routes())
         .fallback(not_found)
         .layer(middleware::from_fn(crate::auth::same_origin_only))
 }

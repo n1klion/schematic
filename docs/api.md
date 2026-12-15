@@ -1,0 +1,113 @@
+# REST API
+
+JSON over HTTP under `/api`. An OpenAPI spec is planned (#28); until then this is the reference.
+
+- **Auth**: a cookie session (`schematic_session`, `HttpOnly`), set by `signup` and `login`. Programmatic clients keep
+  the cookie jar. Mutating requests with an `Origin` header must match the `Host`.
+- **Share links**: send `X-Share-Token: <token>` on any project call to get the link's role. Anonymous callers get at
+  most `viewer`, whatever the link's role. A signed-in caller gets the higher of their membership and the link role.
+- **Roles**: `viewer < commenter < editor < owner`.
+- **Timestamps**: RFC 3339. **IDs**: UUIDs; a malformed id in a path is a 404.
+- **Errors**: status code plus a body
+
+```json
+{ "error": { "code": "conflict", "message": "a file with this path exists" } }
+```
+
+| Status | `code`         | Meaning                                                              |
+| ------ | -------------- | -------------------------------------------------------------------- |
+| 400    | `bad_request`  | invalid body or value                                                |
+| 401    | `unauthorized` | sign in required, or wrong email/password                            |
+| 403    | `forbidden`    | you can see the project but your role is too low                     |
+| 404    | `not_found`    | missing, deleted, or no access (existence is never revealed)         |
+| 409    | `conflict`     | duplicate path/member, last owner, or stale `base_version`           |
+| 503    | `unavailable`  | database down                                                        |
+
+A stale `base_version` adds `"current_version": N` to the error object.
+
+## Auth
+
+| Method and path          | Body                          | Result                                  |
+| ------------------------ | ----------------------------- | --------------------------------------- |
+| `POST /api/auth/signup`  | `{email, name, password}`     | 201 `{user}` + cookie (403 if disabled) |
+| `POST /api/auth/login`   | `{email, password}`           | 200 `{user}` + cookie                   |
+| `POST /api/auth/logout`  |                               | 204, clears the cookie                  |
+| `GET /api/auth/me`       |                               | 200 `{user}` or 401                     |
+
+`user` is `{id, email, name, created_at}`. Also `GET /api/health` and `GET /api/version`.
+
+## Projects
+
+| Method and path               | Role     | Body / result                                                            |
+| ----------------------------- | -------- | ------------------------------------------------------------------------ |
+| `GET /api/projects`           | signed in | projects you are a member of, newest `updated_at` first                 |
+| `POST /api/projects`          | signed in | `{name, description?}` -> 201; you become owner; creates `schema.schm`  |
+| `GET /api/projects/{id}`      | viewer   | project with your effective `role` (works with a share token)            |
+| `PATCH /api/projects/{id}`    | editor   | `{name?, description?}` -> project                                       |
+| `DELETE /api/projects/{id}`   | owner    | soft delete, 204                                                         |
+
+```json
+// GET /api/projects
+[{ "id": "019...", "name": "Shop", "description": "", "role": "owner", "member_count": 1, "file_count": 1,
+   "created_at": "2026-01-01T10:00:00Z", "updated_at": "2026-01-01T10:00:00Z" }]
+
+// GET /api/projects/{id}
+{ "id": "019...", "name": "Shop", "description": "", "role": "viewer",
+  "created_at": "...", "updated_at": "..." }
+```
+
+## Files
+
+A file holds the draft: schema `text` and the `layout` JSON (`""` = none). `path` is 1 to 200 characters, ends with
+`.schm`, has no leading/trailing/double slash, no `..`, no backslash, no control characters, and is unique per
+project. Text is limited to 16 MiB.
+
+| Method and path                           | Role   | Body / result                                              |
+| ----------------------------------------- | ------ | ---------------------------------------------------------- |
+| `GET /api/projects/{id}/files`            | viewer | `[{id, path, version, updated_at, updated_by}]` (no text)  |
+| `POST /api/projects/{id}/files`           | editor | `{path, text?}` -> 201 `{id, path, version, updated_at, diagnostics}` |
+| `GET /api/projects/{id}/files/{file_id}`  | viewer | full file with `diagnostics`                               |
+| `PUT /api/projects/{id}/files/{file_id}`  | editor | `{text?, layout?, base_version}` -> `{version, updated_at, diagnostics}` |
+| `PATCH /api/projects/{id}/files/{file_id}`| editor | `{path}` -> `{id, path, updated_at}`                       |
+| `DELETE /api/projects/{id}/files/{file_id}` | editor | 204 (the last file may be deleted)                       |
+
+`PUT` is optimistic: `base_version` must equal the file's current `version`, otherwise 409 with `current_version`.
+Omitted fields are kept; each save increments `version`. `layout` must be `""` or a JSON object the core layout
+format accepts. `diagnostics` is the parser output for the saved text, so agents get feedback on every write; it is `null` when only `layout` was sent.
+
+```json
+// GET /api/projects/{id}/files/{file_id}
+{ "id": "019...", "path": "schema.schm", "text": "postgres main { ... }", "layout": "", "version": 3,
+  "updated_at": "2026-01-01T10:00:00Z", "updated_by": "Ann",
+  "diagnostics": [{ "severity": "error", "code": "duplicate", "message": "table `users` is defined twice", "span": {"start": 0, "end": 1},
+                    "line": 1, "col": 1 }] }
+
+// PUT body, and the conflict answer
+{ "text": "postgres main { ... }", "base_version": 3 }
+{ "error": { "code": "conflict", "message": "the file was changed by someone else: current version is 4",
+             "current_version": 4 } }
+```
+
+## Members
+
+| Method and path                               | Role                  | Body / result                          |
+| --------------------------------------------- | --------------------- | -------------------------------------- |
+| `GET /api/projects/{id}/members`              | viewer                | `[{user: {id, name, email}, role}]`    |
+| `POST /api/projects/{id}/members`             | owner                 | `{email, role}` -> 201 member; 404 unknown email, 409 already a member |
+| `PATCH /api/projects/{id}/members/{user_id}`  | owner                 | `{role}` -> member                     |
+| `DELETE /api/projects/{id}/members/{user_id}` | owner, or yourself    | 204                                    |
+
+A project always keeps at least one owner: removing or downgrading the last one is a 409.
+
+## Share links
+
+| Method and path                                | Role   | Body / result                                              |
+| ---------------------------------------------- | ------ | ---------------------------------------------------------- |
+| `GET /api/projects/{id}/share-links`           | editor | `[{id, role, created_by, created_at, expires_at, revoked}]` (never the token) |
+| `POST /api/projects/{id}/share-links`          | editor | `{role, expires_in_days?}` -> 201 `{id, role, token, url_path}`; `role` is not `owner` |
+| `DELETE /api/projects/{id}/share-links/{link_id}` | editor | revoke, 204                                             |
+| `GET /api/share/{token}`                       | none   | `{project: {id, name}, role}`; 404 if revoked/expired/unknown |
+| `POST /api/share/{token}/join`                 | signed in | adds you as a member with the link's role, or upgrades you (never downgrades) -> `{project_id, role}` |
+
+The token is shown once, in the `POST` answer; `url_path` is `/s/<token>`, the page the web app opens. The web app then
+sends the token in `X-Share-Token` on every API call.

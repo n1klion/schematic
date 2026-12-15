@@ -75,15 +75,13 @@ pub async fn verify_password(password: String, hash: Option<String>) -> Result<b
 
 // ---- sessions ----
 
-fn token_hash(token: &str) -> Vec<u8> {
+pub fn token_hash(token: &str) -> Vec<u8> {
     Sha256::digest(token.as_bytes()).to_vec()
 }
 
 /// Starts a session for the user and returns the raw token (it is only ever stored hashed).
 pub async fn create_session(db: &PgPool, user_id: Uuid) -> Result<String, ApiError> {
-    let mut bytes = [0u8; 32];
-    rand::rng().fill_bytes(&mut bytes);
-    let token = URL_SAFE_NO_PAD.encode(bytes);
+    let token = new_token();
     sqlx::query(
         "insert into sessions (token_hash, user_id, expires_at, last_seen_at) \
          values ($1, $2, now() + make_interval(days => $3), now())",
@@ -221,4 +219,11 @@ pub async fn same_origin_only(req: Request, next: Next) -> Result<Response, ApiE
         }
     }
     Ok(next.run(req).await)
+}
+
+/// A fresh random token (32 bytes, base64url) for sessions and share links.
+pub fn new_token() -> String {
+    let mut bytes = [0u8; 32];
+    rand::rng().fill_bytes(&mut bytes);
+    URL_SAFE_NO_PAD.encode(bytes)
 }

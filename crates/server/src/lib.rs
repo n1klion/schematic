@@ -1,8 +1,10 @@
 //! Schematic server: the REST API and the single-page app served by one binary.
 
+pub mod access;
 pub mod auth;
 pub mod config;
 pub mod error;
+mod extract;
 mod routes;
 
 use std::time::Duration;
