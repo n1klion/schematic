@@ -89,6 +89,8 @@ DATABASE_URL=postgres://schematic:schematic@127.0.0.1:5433/schematic cargo test 
 ```
 
 With the server running, `scripts/dev-seed.sh` creates local development users (`dev@schematic.test` and `dev2@schematic.test`, password `schematic-dev`).
+Then `scripts/demo-seed.py` adds demo projects to click through: revisions, comment threads, unpublished draft
+changes, an open proposal from an agent token, cross-database refs and (if generated) the stress schema.
 
 ## API for agents
 
