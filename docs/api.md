@@ -28,7 +28,8 @@ JSON over HTTP under `/api`. The machine-readable OpenAPI 3.1 description is ser
 | 409    | `conflict`     | duplicate path/member, last owner, or stale `base_version`           |
 | 503    | `unavailable`  | database down                                                        |
 
-A stale `base_version` adds `"current_version": N` to the error object.
+A stale `base_version` adds `"current_version": N` to the error object; applying a proposal over draft changes adds
+`"conflicts": [{path, reason}]`.
 
 ## Auth
 
@@ -147,7 +148,8 @@ Contents are stored once per SHA-256, so unchanged files cost nothing on the nex
 | `GET /api/projects/{id}/revisions/{number}/diff?against=`| viewer | per-path changes, see below                           |
 | `POST /api/projects/{id}/revisions/{number}/restore`     | editor | replaces the draft files, creates no revision -> `[file]` |
 
-A revision is `{number, message, created_by: {id, name} | null, agent, created_at, summary: {added, removed, changed}}`;
+A revision is `{number, message, created_by: {id, name} | null, agent, proposal: {number, title} | null, created_at, summary: {added, removed, changed}}`
+(`proposal` is set when the revision was created by applying a proposal);
 `summary` counts paths against the previous revision (all paths are added in revision 1). Publishing is serialized
 per project; when the draft equals the latest revision it is a 409 `nothing to publish`.
 
@@ -165,6 +167,94 @@ Unchanged paths are omitted.
 
 `restore` updates the files whose text or layout differ (their `version` increases), creates the missing paths,
 deletes paths that are not in the revision, and returns the new file list (same shape as `GET .../files`).
+
+## Proposals
+
+A proposal is a reviewable change set: someone who may only comment (typically an agent with a `comment` token)
+submits full file texts against a published revision. An editor reads the diff, may edit the proposal, and then
+applies it (into the draft, or publishing a revision) or rejects it. Agents with the `write` scope can also edit the
+draft directly; proposals are the path for changes that a person should review first.
+
+| Method and path                                         | Role                | Body / result |
+| ------------------------------------------------------- | ------------------- | ------------- |
+| `POST /api/projects/{id}/proposals`                     | commenter           | `{title, description?, base_revision, files}` -> 201 proposal |
+| `GET /api/projects/{id}/proposals?status=&before=&limit=` | viewer            | `status` `open` (default), `closed` (applied, rejected, withdrawn) or `all`; newest first; `limit` 1..=200 (default 50), `before` a number (exclusive) |
+| `GET /api/projects/{id}/proposals/{number}`             | viewer              | the proposal with files and conflicts |
+| `GET /api/projects/{id}/proposals/{number}/file?path=`  | viewer              | `{path, change, text, layout, base_text, base_layout, diagnostics}`; 404 when the proposal does not change the path |
+| `GET /api/projects/{id}/proposals/{number}/diff?against=` | viewer            | `base` (default) or `draft`; same shape as the revision diff, only the proposal's paths |
+| `PUT /api/projects/{id}/proposals/{number}`             | author or editor    | `{title?, description?, files?}` -> proposal (open only) |
+| `POST /api/projects/{id}/proposals/{number}/apply`      | editor              | `{mode: "publish" \| "draft", message?, overwrite?}` -> proposal (open only) |
+| `POST /api/projects/{id}/proposals/{number}/reject`     | editor              | `{reason?}` (body optional, at most 1000 characters) -> proposal |
+| `POST /api/projects/{id}/proposals/{number}/withdraw`   | author              | no body -> proposal |
+
+A proposal is `{number, title, description, status, base_revision, author: {id, name} | null, agent, created_at,
+updated_at, files: [{path, change, size}], conflicts: [{path, reason}], closed, applied_revision}`. `number` counts
+per project (1, 2, ...). `status` is `open`, `applied`, `rejected` or `withdrawn`; the last three are final: any
+change to a closed proposal is a 409. `closed` is `null` while open, else `{at, by, agent, reason}`.
+`applied_revision` is the revision created by `mode: publish`. The list items have no `description`, and instead of
+the file list a count `files: {added, modified, deleted}` and `conflicts: true | false`.
+
+**Creating.** `title` is 1 to 200 characters, `description` at most 20,000. `base_revision` is required: the number
+of the revision the files were written against, or `null` for "based on the empty project". `files` is 1 to 500
+entries `{path, text?, layout?, deleted?}` with the path rules and size limits of normal files (text 16 MiB, layout
+8 MiB). A path the base revision has is a modification (an omitted `text` or `layout` keeps the base's), any other
+path is an addition (omitted means empty), `deleted: true` removes a file of the base. An entry that leaves a file
+identical to the base is a 400 that lists those paths, as is an unknown base revision or a delete of a file the base
+does not have. Only the listed files are part of the proposal; every other file stays as it is in the draft.
+
+**Permissions.** Creating needs the `commenter` role, so an API token with the `comment` scope can propose without
+being able to edit the draft. The author (the same user, with a session or any of their tokens that may comment)
+and editors can edit an open proposal; only the author can withdraw it; editors apply and reject. Viewers and
+share-link visitors only read.
+
+**Editing** (`PUT`) is what a reviewer does before publishing: `title` and `description` replace the old values and
+`files` replaces the proposal's entries of the listed paths (an omitted `text` or `layout` keeps what the proposal
+has, else the base's). `{path, revert: true}` drops the proposal's entry for that path. A proposal must keep at least
+one file; no-op entries are a 400 as on create.
+
+**Conflicts.** A proposal conflicts with the draft in a file it touches when the draft's version of that path
+(missing counts as a version) differs from the proposal's base revision, i.e. somebody changed the file after the
+base. This is reported as `{path, reason: "draft_changed"}`; `published_changed` is the rarer case that the draft
+still equals the base but the latest revision differs. Draft changes to other files are no conflict. Applying a
+proposal with conflicts is a 409 whose error has `conflicts: [{path, reason}]`, unless `overwrite` is true, which
+replaces those files with the proposal's version.
+
+**Applying.** In one transaction the proposal's files are put into the draft (each changed file's `version` + 1,
+`updated_by` is the reviewer, and their token if any; missing files are created, deleted ones removed, unchanged
+ones left alone), comment threads follow renames like on a normal save, and the proposal becomes `applied`. With
+`mode: publish` the draft is then published as a revision (`message` default: the proposal title, trimmed to
+1 to 500 characters; `created_by` is the reviewer and the revision's `proposal` points back). Publishing snapshots
+the whole draft, so unpublished draft changes of other files are part of that revision. When the draft would equal
+the latest revision this fails with 409 `nothing to publish` and nothing is applied. `mode: draft` creates no
+revision.
+
+**Events.** Notifications (`proposal_created`: owners and editors except the author; `proposal_applied` and
+`proposal_rejected`: the proposal's author unless they did it themselves), see below. The WebSocket sends
+`project_changed` with `what: "proposals"` on create, edit and close; applying also sends `files` and, when
+publishing, `revision`.
+
+### Proposing changes (agent walkthrough)
+
+```sh
+H=http://127.0.0.1:8080; A="Authorization: Bearer $SCHEMATIC_TOKEN"; P=<project id>
+# 1. The latest revision number is the base.
+BASE=$(curl -s -H "$A" "$H/api/projects/$P/revisions?limit=1" | jq '.[0].number // null')
+# 2. Read the files of that revision (list the paths, then fetch each text).
+curl -s -H "$A" $H/api/projects/$P/revisions/$BASE
+curl -s -H "$A" "$H/api/projects/$P/revisions/$BASE/file?path=schema.schm" | jq -r .text > schema.schm
+# 3. Edit schema.schm, then propose it (only the changed files go in the request).
+jq -n --rawfile t schema.schm --argjson base "$BASE" \
+  '{title: "Add orders.status", description: "Needed for the dashboard", base_revision: $base,
+    files: [{path: "schema.schm", text: $t}]}' |
+  curl -s -H "$A" -H 'Content-Type: application/json' -X POST $H/api/projects/$P/proposals -d @-   # 201, "number": 7
+# 4. Poll the status: open -> applied | rejected | withdrawn (closed.reason says why).
+curl -s -H "$A" $H/api/projects/$P/proposals/7 | jq '{status, applied_revision, closed, conflicts}'
+# Changes the reviewer made before publishing show up in the file and diff:
+curl -s -H "$A" "$H/api/projects/$P/proposals/7/file?path=schema.schm"
+```
+
+To change a proposal that is still open, `PUT` it (as its author) with the new `files` entries. If the draft moved on,
+create a new proposal against the newer revision. A token with the `read` scope cannot propose.
 
 ## Comments
 
@@ -242,6 +332,9 @@ project, one per person per event:
 | `reply`              | a reply is posted                     | the thread's participants (its creator and everyone who commented in it) |
 | `thread_resolved`    | a thread is resolved (not on reopen)  | the thread's participants                               |
 | `revision_published` | a revision is published               | all members                                             |
+| `proposal_created`   | a proposal is submitted               | owners and editors                                      |
+| `proposal_applied`   | a proposal is applied                 | the proposal's author                                   |
+| `proposal_rejected`  | a proposal is rejected                | the proposal's author                                   |
 
 Notifications of projects you are no longer a member of (or deleted ones) are hidden and not counted.
 
@@ -255,15 +348,15 @@ The list and the counter work with a token (limited to its projects); marking as
 
 ```json
 { "id": "...", "kind": "reply", "project": { "id": "...", "name": "Shop" },
-  "thread_id": "...", "comment_id": "...", "revision_number": null,
+  "thread_id": "...", "comment_id": "...", "revision_number": null, "proposal_number": null,
   "anchor": { "table": "shop.orders", "column": "status" },
   "actor": { "id": "...", "name": "bob" }, "agent": null, "excerpt": "First 140 characters of the comment...",
   "created_at": "...", "read_at": null }
 ```
 
-`thread_id`, `comment_id` and `anchor` are `null` for `revision_published`, `revision_number` is `null` for the comment
-kinds. `anchor` is not stored: it is the thread's current anchor (it follows renames; `column` is `null` for a table).
-`excerpt` is the comment text (for `thread_resolved`: the thread's first comment) or the revision message, on one line,
+`thread_id`, `comment_id` and `anchor` are `null` for `revision_published` and the proposal kinds, `revision_number` is `null` for the
+comment and proposal kinds, `proposal_number` is set only for the proposal kinds (`excerpt` is then the proposal title). `anchor` is not stored: it is the thread's current anchor (it follows renames; `column` is `null` for a table).
+`excerpt` is the comment text (for `thread_resolved`: the thread's first comment) the revision message or the proposal title, on one line,
 shortened to 140 characters. `actor` is `null` once the user is deleted. `agent` is set when the actor used an API token.
 
 ### WebSocket
@@ -285,8 +378,8 @@ and API tokens (403) cannot connect (they poll the REST API).
 `unread` is sent right after connecting and whenever the count changes (new notification, or `POST .../read` from any
 tab). `project_changed` goes to every connected member of the project, the actor's other tabs included, and carries no
 content: the client refetches what it shows. `what` is `comments` (a comment or thread was created, edited, deleted,
-resolved or reopened), `revision` (published or restored) or `files` (a file was created, renamed or deleted, its text
-was saved, or a revision was restored). Layout-only saves are not announced.
+resolved or reopened), `proposals` (a proposal was created, edited, applied, rejected or withdrawn), `revision` (published or restored) or `files` (a file was created, renamed or deleted, its text
+was saved, a revision was restored, or a proposal was applied). Layout-only saves are not announced.
 
 - **Delivery**: best effort. Nothing is queued while a client is offline: after (re)connecting the client should
   reload what it shows. A client that does not keep up is disconnected and reconnects.

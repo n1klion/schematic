@@ -76,6 +76,7 @@ pub(super) async fn status(db: &mut PgConnection, project_id: Uuid) -> Result<(O
 /// Revisions with author and the path counts against the previous revision (all paths are "added" for the first).
 const SELECT_REVISIONS: &str = "select r.id, r.number, r.message, r.created_by, u.name as author_name, \
     r.created_by_token_id as agent_id, k.name as agent_name, r.created_at, \
+    pr.number as proposal_number, pr.title as proposal_title, \
     (select count(*) from revision_files c where c.revision_id = r.id \
        and not exists (select 1 from revision_files q where q.revision_id = p.id and q.path = c.path)) as added, \
     (select count(*) from revision_files q where q.revision_id = p.id \
@@ -84,6 +85,7 @@ const SELECT_REVISIONS: &str = "select r.id, r.number, r.message, r.created_by, 
        where c.revision_id = r.id and (c.text_hash <> q.text_hash or c.layout_hash <> q.layout_hash)) as changed \
     from revisions r left join users u on u.id = r.created_by \
     left join api_tokens k on k.id = r.created_by_token_id \
+    left join proposals pr on pr.id = r.proposal_id \
     left join revisions p on p.project_id = r.project_id and p.number = r.number - 1";
 
 #[derive(sqlx::FromRow)]
@@ -96,6 +98,8 @@ struct RevisionRow {
     agent_id: Option<Uuid>,
     agent_name: Option<String>,
     created_at: OffsetDateTime,
+    proposal_number: Option<i32>,
+    proposal_title: Option<String>,
     added: i64,
     removed: i64,
     changed: i64,
@@ -107,7 +111,11 @@ impl RevisionRow {
             (Some(id), Some(name)) => json!({ "id": id, "name": name }),
             _ => Value::Null,
         };
-        json!({ "number": self.number, "message": self.message, "created_by": author,
+        let proposal = match (self.proposal_number, &self.proposal_title) {
+            (Some(number), Some(title)) => json!({ "number": number, "title": title }),
+            _ => Value::Null,
+        };
+        json!({ "number": self.number, "message": self.message, "created_by": author, "proposal": proposal,
             "agent": agent_json(self.agent_id, self.agent_name.clone()), "created_at": rfc3339(self.created_at),
             "summary": { "added": self.added, "removed": self.removed, "changed": self.changed } })
     }
@@ -127,24 +135,28 @@ struct Publish {
     message: String,
 }
 
-async fn publish(
-    State(state): State<AppState>,
-    P(id): P<Uuid>,
-    MaybeUser(user): MaybeUser,
-    ShareToken(token): ShareToken,
-    J(body): J<Publish>,
-) -> Result<(StatusCode, Json<Value>), ApiError> {
-    let access = project_access(&state.db, id, user.as_ref(), token.as_deref()).await?;
-    access.require(Role::Editor)?;
-    let message = body.message.trim();
+/// The trimmed revision message, 1 to 500 characters.
+pub(super) fn validate_message(message: &str) -> Result<&str, ApiError> {
+    let message = message.trim();
     if !(1..=MAX_MESSAGE).contains(&message.chars().count()) {
         return Err(ApiError::BadRequest(format!("message must be 1 to {MAX_MESSAGE} characters")));
     }
+    Ok(message)
+}
 
-    let mut tx = state.db.begin().await?;
-    // Serializes publishes (and restores) of one project: the number below is max + 1 under this lock.
-    sqlx::query("select id from projects where id = $1 for update").bind(id).fetch_one(&mut *tx).await?;
-    let (latest, changed) = status(&mut tx, id).await?;
+/// Snapshots the draft of the project into the next revision inside the caller's transaction (409 `nothing to
+/// publish` when the draft equals the latest revision). Locks the project row, which serializes publishes and
+/// restores of one project: the number is max + 1 under this lock. Returns the revision id and number.
+pub(super) async fn publish_draft(
+    tx: &mut PgConnection,
+    project_id: Uuid,
+    message: &str,
+    by: Option<Uuid>,
+    by_token: Option<Uuid>,
+    proposal_id: Option<Uuid>,
+) -> Result<(Uuid, i32), ApiError> {
+    sqlx::query("select id from projects where id = $1 for update").bind(project_id).fetch_one(&mut *tx).await?;
+    let (latest, changed) = status(&mut *tx, project_id).await?;
     if !changed {
         return Err(ApiError::Conflict("nothing to publish".into()));
     }
@@ -155,21 +167,22 @@ async fn publish(
         ", c from (select text as c from files where project_id = $1 union select layout from files where project_id = $1) s \
          order by 1 on conflict do nothing"
     ))
-    .bind(id)
+    .bind(project_id)
     .execute(&mut *tx)
     .await?;
     let revision_id = Uuid::now_v7();
     let number = latest.unwrap_or(0) + 1;
     sqlx::query(
-        "insert into revisions (id, project_id, number, message, created_by, created_by_token_id) \
-         values ($1, $2, $3, $4, $5, $6)",
+        "insert into revisions (id, project_id, number, message, created_by, created_by_token_id, proposal_id) \
+         values ($1, $2, $3, $4, $5, $6, $7)",
     )
     .bind(revision_id)
-    .bind(id)
+    .bind(project_id)
     .bind(number)
     .bind(message)
-    .bind(user.as_ref().map(|u| u.id))
-    .bind(user.as_ref().and_then(|u| u.token_id()))
+    .bind(by)
+    .bind(by_token)
+    .bind(proposal_id)
     .execute(&mut *tx)
     .await?;
     sqlx::query(concat!(
@@ -180,21 +193,30 @@ async fn publish(
         draft_hash!("layout"),
         " from files where project_id = $1"
     ))
-    .bind(id)
+    .bind(project_id)
     .bind(revision_id)
     .execute(&mut *tx)
     .await?;
+    Ok((revision_id, number))
+}
+
+async fn publish(
+    State(state): State<AppState>,
+    P(id): P<Uuid>,
+    MaybeUser(user): MaybeUser,
+    ShareToken(token): ShareToken,
+    J(body): J<Publish>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let access = project_access(&state.db, id, user.as_ref(), token.as_deref()).await?;
+    access.require(Role::Editor)?;
+    let message = validate_message(&body.message)?;
+    let author_id = user.as_ref().map(|u| u.id);
+    let token_id = user.as_ref().and_then(|u| u.token_id());
+
+    let mut tx = state.db.begin().await?;
+    let (revision_id, number) = publish_draft(&mut tx, id, message, author_id, token_id, None).await?;
     tx.commit().await?;
-    emit(
-        &state,
-        Event::RevisionPublished {
-            project_id: id,
-            revision_id,
-            number,
-            author_id: user.as_ref().map(|u| u.id),
-            token_id: user.as_ref().and_then(|u| u.token_id()),
-        },
-    );
+    emit(&state, Event::RevisionPublished { project_id: id, revision_id, number, author_id, token_id });
     let row = revision_row(&state.db, id, number).await?;
     Ok((StatusCode::CREATED, Json(row.to_json())))
 }
@@ -288,15 +310,23 @@ async fn file(
 
 /// One side of a diff.
 #[derive(Clone, Copy)]
-enum Source {
+pub(super) enum Source {
     Empty,
     Draft,
     Revision(Uuid),
+    /// The files a proposal puts in place (its deleted paths are absent).
+    Proposal(Uuid),
 }
 
 type Hashes = (Vec<u8>, Vec<u8>);
 
-async fn entries(db: &PgPool, project_id: Uuid, source: Source) -> Result<BTreeMap<String, Hashes>, ApiError> {
+/// `path -> (text hash, layout hash)` of one side, limited to `only` when given.
+async fn entries(
+    db: &PgPool,
+    project_id: Uuid,
+    source: Source,
+    only: Option<&[String]>,
+) -> Result<BTreeMap<String, Hashes>, ApiError> {
     let rows: Vec<(String, Vec<u8>, Vec<u8>)> = match source {
         Source::Empty => Vec::new(),
         Source::Draft => {
@@ -305,17 +335,32 @@ async fn entries(db: &PgPool, project_id: Uuid, source: Source) -> Result<BTreeM
                 draft_hash!("text"),
                 ", ",
                 draft_hash!("layout"),
-                " from files where project_id = $1"
+                " from files where project_id = $1 and ($2::text[] is null or path = any($2))"
             ))
             .bind(project_id)
+            .bind(only)
             .fetch_all(db)
             .await?
         }
         Source::Revision(revision) => {
-            sqlx::query_as("select path, text_hash, layout_hash from revision_files where revision_id = $1")
-                .bind(revision)
-                .fetch_all(db)
-                .await?
+            sqlx::query_as(
+                "select path, text_hash, layout_hash from revision_files \
+                 where revision_id = $1 and ($2::text[] is null or path = any($2))",
+            )
+            .bind(revision)
+            .bind(only)
+            .fetch_all(db)
+            .await?
+        }
+        Source::Proposal(proposal) => {
+            sqlx::query_as(
+                "select path, text_hash, layout_hash from proposal_files \
+                 where proposal_id = $1 and not deleted and ($2::text[] is null or path = any($2))",
+            )
+            .bind(proposal)
+            .bind(only)
+            .fetch_all(db)
+            .await?
         }
     };
     Ok(rows.into_iter().map(|(p, t, l)| (p, (t, l))).collect())
@@ -346,6 +391,16 @@ async fn texts(
             .fetch_all(db)
             .await?
         }
+        Source::Proposal(proposal) => {
+            sqlx::query_as(
+                "select f.path, b.content from proposal_files f join blobs b on b.hash = f.text_hash \
+                 where f.proposal_id = $1 and not f.deleted and f.path = any($2)",
+            )
+            .bind(proposal)
+            .bind(paths)
+            .fetch_all(db)
+            .await?
+        }
     };
     Ok(rows.into_iter().collect())
 }
@@ -372,36 +427,17 @@ impl Status {
     }
 }
 
-/// Changes that take the schema from `against` (default: the previous revision, empty for the first) to this
-/// revision, per path. `against=draft` therefore lists what restoring this revision would change in the draft.
-async fn diff(
-    State(state): State<AppState>,
-    P((id, number)): P<(Uuid, i32)>,
-    MaybeUser(user): MaybeUser,
-    ShareToken(token): ShareToken,
-    Q(query): Q<DiffQuery>,
-) -> Result<Json<Value>, ApiError> {
-    project_access(&state.db, id, user.as_ref(), token.as_deref()).await?;
-    let target = Source::Revision(revision_id(&state.db, id, number).await?);
-    let base = match query.against.as_deref() {
-        None | Some("previous") => {
-            let previous: Option<Uuid> =
-                sqlx::query_scalar("select id from revisions where project_id = $1 and number = $2")
-                    .bind(id)
-                    .bind(number - 1)
-                    .fetch_optional(&state.db)
-                    .await?;
-            previous.map_or(Source::Empty, Source::Revision)
-        }
-        Some("draft") => Source::Draft,
-        Some(n) => {
-            let n: i32 = n.parse().map_err(|_| ApiError::BadRequest("against: a number, draft or previous".into()))?;
-            Source::Revision(revision_id(&state.db, id, n).await?)
-        }
-    };
-
-    let old = entries(&state.db, id, base).await?;
-    let new = entries(&state.db, id, target).await?;
+/// The `{files: [...]}` document of the changes that take `base` to `target` (per path: status, whether the layout
+/// changed, semantic changes), optionally limited to the paths `only`. Unchanged paths are omitted.
+pub(super) async fn compute_diff(
+    db: &PgPool,
+    project_id: Uuid,
+    base: Source,
+    target: Source,
+    only: Option<&[String]>,
+) -> Result<Value, ApiError> {
+    let old = entries(db, project_id, base, only).await?;
+    let new = entries(db, project_id, target, only).await?;
     let empty_layout = Sha256::digest(b"").to_vec();
     let mut items: Vec<(String, Status, bool)> = Vec::new(); // path, status, layout changed
     for (path, (nt, nl)) in &new {
@@ -420,8 +456,8 @@ async fn diff(
 
     let old_paths: Vec<String> = items.iter().filter(|i| i.1 != Status::Added).map(|i| i.0.clone()).collect();
     let new_paths: Vec<String> = items.iter().filter(|i| i.1 != Status::Removed).map(|i| i.0.clone()).collect();
-    let mut old_texts = texts(&state.db, id, base, &old_paths).await?;
-    let mut new_texts = texts(&state.db, id, target, &new_paths).await?;
+    let mut old_texts = texts(db, project_id, base, &old_paths).await?;
+    let mut new_texts = texts(db, project_id, target, &new_paths).await?;
     let jobs: Vec<(String, Status, bool, String, String)> = items
         .into_iter()
         .map(|(path, status, layout_changed)| {
@@ -453,7 +489,37 @@ async fn diff(
     })
     .await
     .map_err(|e| ApiError::Internal(e.into()))?;
-    Ok(Json(json!({ "files": files })))
+    Ok(json!({ "files": files }))
+}
+
+/// Changes that take the schema from `against` (default: the previous revision, empty for the first) to this
+/// revision, per path. `against=draft` therefore lists what restoring this revision would change in the draft.
+async fn diff(
+    State(state): State<AppState>,
+    P((id, number)): P<(Uuid, i32)>,
+    MaybeUser(user): MaybeUser,
+    ShareToken(token): ShareToken,
+    Q(query): Q<DiffQuery>,
+) -> Result<Json<Value>, ApiError> {
+    project_access(&state.db, id, user.as_ref(), token.as_deref()).await?;
+    let target = Source::Revision(revision_id(&state.db, id, number).await?);
+    let base = match query.against.as_deref() {
+        None | Some("previous") => {
+            let previous: Option<Uuid> =
+                sqlx::query_scalar("select id from revisions where project_id = $1 and number = $2")
+                    .bind(id)
+                    .bind(number - 1)
+                    .fetch_optional(&state.db)
+                    .await?;
+            previous.map_or(Source::Empty, Source::Revision)
+        }
+        Some("draft") => Source::Draft,
+        Some(n) => {
+            let n: i32 = n.parse().map_err(|_| ApiError::BadRequest("against: a number, draft or previous".into()))?;
+            Source::Revision(revision_id(&state.db, id, n).await?)
+        }
+    };
+    Ok(Json(compute_diff(&state.db, id, base, target, None).await?))
 }
 
 async fn restore(

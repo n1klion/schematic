@@ -40,6 +40,10 @@
       "description": "Published revisions"
     },
     {
+      "name": "proposals",
+      "description": "Proposed changes that an editor reviews and applies"
+    },
+    {
       "name": "comments",
       "description": "Comment threads on tables and columns"
     },
@@ -1134,6 +1138,541 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/projects/{id}/proposals": {
+      "get": {
+        "operationId": "listProposals",
+        "summary": "List proposals, newest first",
+        "tags": [
+          "proposals"
+        ],
+        "description": "Needs the viewer role.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "`closed` is applied, rejected and withdrawn",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "open",
+                "closed",
+                "all"
+              ],
+              "default": "open"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "description": "Proposal number, exclusive",
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          },
+          {
+            "shareToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Proposals",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProposalListItem"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createProposal",
+        "summary": "Propose changes to the project",
+        "tags": [
+          "proposals"
+        ],
+        "description": "Needs the commenter role, so an API token with the `comment` scope can propose without being able to edit the draft. Files are given as full texts against `base_revision`; entries identical to the base are a 400 that lists them.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProposalCreate"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          },
+          {
+            "shareToken": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "The new proposal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Proposal"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/projects/{id}/proposals/{number}": {
+      "get": {
+        "operationId": "getProposal",
+        "summary": "Proposal with its files and conflicts",
+        "tags": [
+          "proposals"
+        ],
+        "description": "Needs the viewer role.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/ProposalNumber"
+          }
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          },
+          {
+            "shareToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The proposal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Proposal"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "put": {
+        "operationId": "updateProposal",
+        "summary": "Edit an open proposal",
+        "tags": [
+          "proposals"
+        ],
+        "description": "The author (at least a commenter) or an editor. Edits title, description and files before the proposal is applied. 409 when it is closed.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/ProposalNumber"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProposalUpdate"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          },
+          {
+            "shareToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The proposal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Proposal"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
+    },
+    "/api/projects/{id}/proposals/{number}/file": {
+      "get": {
+        "operationId": "getProposalFile",
+        "summary": "A file as proposed and in the base revision",
+        "tags": [
+          "proposals"
+        ],
+        "description": "Needs the viewer role. 404 when the proposal does not change the path.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/ProposalNumber"
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          },
+          {
+            "shareToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalFileContent"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/projects/{id}/proposals/{number}/diff": {
+      "get": {
+        "operationId": "getProposalDiff",
+        "summary": "Changes the proposal makes",
+        "tags": [
+          "proposals"
+        ],
+        "description": "Needs the viewer role. Only the proposal's paths appear; same shape as a revision diff.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/ProposalNumber"
+          },
+          {
+            "name": "against",
+            "in": "query",
+            "required": false,
+            "description": "`base` (default): the base revision; `draft`: what applying would change in the draft now",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "base",
+                "draft"
+              ],
+              "default": "base"
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          },
+          {
+            "shareToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Per-path changes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Diff"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/projects/{id}/proposals/{number}/apply": {
+      "post": {
+        "operationId": "applyProposal",
+        "summary": "Apply an open proposal",
+        "tags": [
+          "proposals"
+        ],
+        "description": "Needs the editor role. Puts the files into the draft and, with mode `publish`, publishes the draft as a revision (all unpublished draft changes are part of it), in one transaction. 409 with `error.conflicts` when the draft changed one of the proposal's files since its base, unless `overwrite` is true; 409 when the proposal is closed.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/ProposalNumber"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProposalApply"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          },
+          {
+            "shareToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The applied proposal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Proposal"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
+    },
+    "/api/projects/{id}/proposals/{number}/reject": {
+      "post": {
+        "operationId": "rejectProposal",
+        "summary": "Reject an open proposal",
+        "tags": [
+          "proposals"
+        ],
+        "description": "Needs the editor role.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/ProposalNumber"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProposalReject"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          },
+          {
+            "shareToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The rejected proposal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Proposal"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
+    },
+    "/api/projects/{id}/proposals/{number}/withdraw": {
+      "post": {
+        "operationId": "withdrawProposal",
+        "summary": "Withdraw an open proposal",
+        "tags": [
+          "proposals"
+        ],
+        "description": "Only its author (at least a commenter). No body.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/ProposalNumber"
+          }
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          },
+          {
+            "shareToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The withdrawn proposal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Proposal"
+                }
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
         }
       }
@@ -2407,6 +2946,17 @@
           "type": "string",
           "format": "uuid"
         }
+      },
+      "ProposalNumber": {
+        "name": "number",
+        "in": "path",
+        "required": true,
+        "description": "Proposal number (per project)",
+        "schema": {
+          "type": "integer",
+          "format": "int32",
+          "minimum": 1
+        }
       }
     },
     "responses": {
@@ -2507,6 +3057,13 @@
                 "type": "integer",
                 "format": "int64",
                 "description": "Only on the 409 of a stale base_version: the file's current version"
+              },
+              "conflicts": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ProposalConflict"
+                },
+                "description": "Only on the 409 of applying a proposal over draft changes: the conflicting files"
               }
             },
             "additionalProperties": false,
@@ -3225,6 +3782,31 @@
               }
             ],
             "description": "The API token that made this change (the user is then the token's owner); null for a person"
+          },
+          "proposal": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "number": {
+                    "type": "integer",
+                    "format": "int32"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "number",
+                  "title"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The proposal this revision was created by applying; null otherwise"
           }
         },
         "additionalProperties": false,
@@ -3234,7 +3816,8 @@
           "created_by",
           "created_at",
           "summary",
-          "agent"
+          "agent",
+          "proposal"
         ]
       },
       "RevisionFile": {
@@ -3947,7 +4530,10 @@
               "thread_created",
               "reply",
               "thread_resolved",
-              "revision_published"
+              "revision_published",
+              "proposal_created",
+              "proposal_applied",
+              "proposal_rejected"
             ]
           },
           "project": {
@@ -4055,6 +4641,14 @@
               }
             ],
             "description": "The API token that made this change (the user is then the token's owner); null for a person"
+          },
+          "proposal_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Set for the proposal kinds (the excerpt is the proposal title)"
           }
         },
         "additionalProperties": false,
@@ -4070,7 +4664,8 @@
           "excerpt",
           "created_at",
           "read_at",
-          "agent"
+          "agent",
+          "proposal_number"
         ]
       },
       "MarkReadRequest": {
@@ -4245,6 +4840,525 @@
         "additionalProperties": false,
         "required": [
           "name"
+        ]
+      },
+      "ProposalEntry": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "A .schm path, same rules as for files"
+          },
+          "text": {
+            "type": "string",
+            "description": "Full new text. Omitted: keeps the proposal's current text, else the base's, else empty"
+          },
+          "layout": {
+            "type": "string",
+            "description": "Layout JSON; omitted like `text`"
+          },
+          "deleted": {
+            "type": "boolean",
+            "default": false,
+            "description": "Delete the file (it must exist in the base revision); no text or layout then"
+          },
+          "revert": {
+            "type": "boolean",
+            "default": false,
+            "description": "Update only: drop the proposal's entry for this path; nothing else may be set"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "path"
+        ],
+        "description": "One file of a proposal request. An entry that leaves the file identical to its base revision is a 400."
+      },
+      "ProposalCreate": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Trimmed, 1 to 200 characters"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 20000,
+            "default": ""
+          },
+          "base_revision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The revision the files were written against; required, null means the empty project"
+          },
+          "files": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 500,
+            "items": {
+              "$ref": "#/components/schemas/ProposalEntry"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "title",
+          "base_revision",
+          "files"
+        ]
+      },
+      "ProposalUpdate": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 20000
+          },
+          "files": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 500,
+            "items": {
+              "$ref": "#/components/schemas/ProposalEntry"
+            },
+            "description": "Replaces the proposal's entries of the listed paths; the others stay"
+          }
+        },
+        "additionalProperties": false,
+        "required": [],
+        "description": "At least one field"
+      },
+      "ProposalApply": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "publish",
+              "draft"
+            ],
+            "description": "`draft` only changes the draft files; `publish` also publishes the whole draft as a revision"
+          },
+          "message": {
+            "type": "string",
+            "description": "Revision message (publish only), 1 to 500 characters; default: the proposal title"
+          },
+          "overwrite": {
+            "type": "boolean",
+            "default": false,
+            "description": "Apply although the draft changed some of the proposal's files since its base"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "mode"
+        ]
+      },
+      "ProposalReject": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 1000
+          }
+        },
+        "additionalProperties": false,
+        "required": [],
+        "description": "The body may be omitted"
+      },
+      "ProposalStatus": {
+        "type": "string",
+        "enum": [
+          "open",
+          "applied",
+          "rejected",
+          "withdrawn"
+        ]
+      },
+      "ProposalListItem": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ProposalStatus"
+          },
+          "base_revision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "author": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "name"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null once the user is deleted"
+          },
+          "agent": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The API token that submitted it"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "RFC 3339 timestamp"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "RFC 3339 timestamp"
+          },
+          "applied_revision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The revision created by applying with mode publish"
+          },
+          "files": {
+            "type": "object",
+            "properties": {
+              "added": {
+                "type": "integer"
+              },
+              "modified": {
+                "type": "integer"
+              },
+              "deleted": {
+                "type": "integer"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "added",
+              "modified",
+              "deleted"
+            ]
+          },
+          "conflicts": {
+            "type": "boolean",
+            "description": "Open proposals only: the draft (or latest revision) changed a file of the proposal since its base"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "number",
+          "title",
+          "status",
+          "base_revision",
+          "author",
+          "agent",
+          "created_at",
+          "updated_at",
+          "applied_revision",
+          "files",
+          "conflicts"
+        ]
+      },
+      "ProposalFile": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "change": {
+            "type": "string",
+            "enum": [
+              "added",
+              "modified",
+              "deleted"
+            ]
+          },
+          "size": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Bytes of the proposed text; null for deleted"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "change",
+          "size"
+        ]
+      },
+      "ProposalConflict": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "draft_changed",
+              "published_changed"
+            ],
+            "description": "`draft_changed`: the draft's version of the file differs from the base; `published_changed`: the draft equals the base but the latest revision differs"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "reason"
+        ]
+      },
+      "Proposal": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ProposalStatus"
+          },
+          "base_revision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "author": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "name"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null once the user is deleted"
+          },
+          "agent": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The API token that submitted it"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "RFC 3339 timestamp"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "RFC 3339 timestamp"
+          },
+          "applied_revision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The revision created by applying with mode publish"
+          },
+          "description": {
+            "type": "string"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProposalFile"
+            }
+          },
+          "conflicts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProposalConflict"
+            },
+            "description": "Only while open"
+          },
+          "closed": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "description": "RFC 3339 timestamp"
+                  },
+                  "by": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "id",
+                          "name"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "agent": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/components/schemas/AgentRef"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "reason": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "at",
+                  "by",
+                  "agent",
+                  "reason"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "number",
+          "title",
+          "status",
+          "base_revision",
+          "author",
+          "agent",
+          "created_at",
+          "updated_at",
+          "applied_revision",
+          "description",
+          "files",
+          "conflicts",
+          "closed"
+        ]
+      },
+      "ProposalFileContent": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "change": {
+            "type": "string",
+            "enum": [
+              "added",
+              "modified",
+              "deleted"
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "layout": {
+            "type": "string"
+          },
+          "base_text": {
+            "type": "string",
+            "description": "Empty when added"
+          },
+          "base_layout": {
+            "type": "string"
+          },
+          "diagnostics": {
+            "$ref": "#/components/schemas/Diagnostics"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "change",
+          "text",
+          "layout",
+          "base_text",
+          "base_layout",
+          "diagnostics"
         ]
       }
     }

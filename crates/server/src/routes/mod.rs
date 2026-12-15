@@ -6,6 +6,7 @@ mod members;
 mod notifications;
 mod openapi;
 mod projects;
+mod proposals;
 mod revisions;
 mod share;
 mod tokens;
@@ -28,6 +29,7 @@ pub fn api() -> Router<AppState> {
         .nest("/projects", projects::routes())
         .nest("/projects/{id}/files", files::routes())
         .nest("/projects/{id}/revisions", revisions::routes())
+        .nest("/projects/{id}/proposals", proposals::routes())
         .nest("/projects/{id}/comments", comments::routes())
         .nest("/projects/{id}/members", members::routes())
         .nest("/projects/{id}/share-links", share::link_routes())
@@ -73,6 +75,15 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/projects/{id}/revisions/{number}/file"),
     ("get", "/api/projects/{id}/revisions/{number}/diff"),
     ("post", "/api/projects/{id}/revisions/{number}/restore"),
+    ("get", "/api/projects/{id}/proposals"),
+    ("post", "/api/projects/{id}/proposals"),
+    ("get", "/api/projects/{id}/proposals/{number}"),
+    ("put", "/api/projects/{id}/proposals/{number}"),
+    ("get", "/api/projects/{id}/proposals/{number}/file"),
+    ("get", "/api/projects/{id}/proposals/{number}/diff"),
+    ("post", "/api/projects/{id}/proposals/{number}/apply"),
+    ("post", "/api/projects/{id}/proposals/{number}/reject"),
+    ("post", "/api/projects/{id}/proposals/{number}/withdraw"),
     ("get", "/api/projects/{id}/comments"),
     ("post", "/api/projects/{id}/comments"),
     ("get", "/api/projects/{id}/comments/counts"),

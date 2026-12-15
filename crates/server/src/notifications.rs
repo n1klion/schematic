@@ -19,7 +19,7 @@ const VISIBLE: &str = "from notifications n \
 pub fn select() -> String {
     format!(
         "select n.id, n.user_id, n.kind, n.project_id, p.name as project_name, n.thread_id, n.comment_id, \
-         n.revision_number, n.actor_id, a.name as actor_name, n.actor_token_id, k.name as agent_name, n.excerpt, n.created_at, n.read_at, \
+         n.revision_number, n.proposal_number, n.actor_id, a.name as actor_name, n.actor_token_id, k.name as agent_name, n.excerpt, n.created_at, n.read_at, \
          t.table_id as anchor_table, t.column_name as anchor_column {VISIBLE}"
     )
 }
@@ -34,6 +34,7 @@ pub struct Item {
     pub thread_id: Option<Uuid>,
     pub comment_id: Option<Uuid>,
     pub revision_number: Option<i32>,
+    pub proposal_number: Option<i32>,
     pub actor_id: Option<Uuid>,
     pub actor_name: Option<String>,
     pub actor_token_id: Option<Uuid>,
@@ -58,6 +59,7 @@ impl Item {
             "thread_id": self.thread_id,
             "comment_id": self.comment_id,
             "revision_number": self.revision_number,
+            "proposal_number": self.proposal_number,
             "actor": self.actor_id.map(|id| json!({ "id": id, "name": self.actor_name })),
             "agent": crate::auth::agent_json(self.actor_token_id, self.agent_name.clone()),
             // The thread's current anchor (follows renames), so that the UI can say "commented on d.users.mail".

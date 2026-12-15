@@ -19,6 +19,9 @@ pub enum ApiError {
     NotFound(String),
     #[error("{0}")]
     Conflict(String),
+    /// A proposal cannot be applied cleanly: the draft changed its files since the base (`(path, reason)`).
+    #[error("the draft changed since the proposal's base: {}", .0.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>().join(", "))]
+    DraftConflicts(Vec<(String, &'static str)>),
     #[error("the file was changed by someone else: current version is {0}")]
     StaleVersion(i64),
     #[error("service unavailable: {0}")]
@@ -38,7 +41,7 @@ impl ApiError {
             Self::Unauthorized | Self::InvalidCredentials => (StatusCode::UNAUTHORIZED, "unauthorized"),
             Self::Forbidden(_) => (StatusCode::FORBIDDEN, "forbidden"),
             Self::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
-            Self::Conflict(_) | Self::StaleVersion(_) => (StatusCode::CONFLICT, "conflict"),
+            Self::Conflict(_) | Self::DraftConflicts(_) | Self::StaleVersion(_) => (StatusCode::CONFLICT, "conflict"),
             Self::Unavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
             Self::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
         }
@@ -60,6 +63,9 @@ impl IntoResponse for ApiError {
         let mut error = json!({ "code": code, "message": self.to_string() });
         if let Self::StaleVersion(current) = &self {
             error["current_version"] = json!(current);
+        }
+        if let Self::DraftConflicts(items) = &self {
+            error["conflicts"] = items.iter().map(|(path, reason)| json!({ "path": path, "reason": reason })).collect();
         }
         (status, Json(json!({ "error": error }))).into_response()
     }

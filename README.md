@@ -113,6 +113,24 @@ curl -s -H "$A" -X PUT -H 'Content-Type: application/json' $H/api/projects/$P/fi
 curl -s -H "$A" -X POST -H 'Content-Type: application/json' $H/api/projects/$P/revisions -d '{"message":"Add t"}'
 ```
 
+### Proposing changes
+
+An agent that should not change the draft itself (a token with only the `comment` scope) proposes a change: full
+file texts against a published revision, which a person reviews, edits and then applies or rejects. Agents with the
+`write` scope may instead edit the draft directly; proposals are the reviewable path.
+
+```sh
+BASE=$(curl -s -H "$A" "$H/api/projects/$P/revisions?limit=1" | jq '.[0].number // null')   # latest revision
+curl -s -H "$A" "$H/api/projects/$P/revisions/$BASE/file?path=schema.schm" | jq -r .text > schema.schm
+# ... edit schema.schm ...
+jq -n --rawfile t schema.schm --argjson base "$BASE" \
+  '{title: "Add orders.status", base_revision: $base, files: [{path: "schema.schm", text: $t}]}' |
+  curl -s -H "$A" -H 'Content-Type: application/json' -X POST $H/api/projects/$P/proposals -d @-   # 201, "number": 7
+curl -s -H "$A" $H/api/projects/$P/proposals/7 | jq '{status, closed}'   # poll: open -> applied | rejected | withdrawn
+```
+
+Details (conflicts, editing, apply modes) are in [docs/api.md](docs/api.md#proposals).
+
 Cookie sessions (`POST /api/auth/login`, keep a cookie jar) and, for read-only access to one project, a share link's
 token in the `X-Share-Token` header work too.
 

@@ -19,7 +19,7 @@ use crate::extract::{J, P, ShareToken};
 /// Largest schema text accepted (the target schema is about 12 MB).
 pub const MAX_TEXT: usize = 16 * 1024 * 1024;
 /// Request body limit of the routes that carry text: the text plus layout and JSON escaping overhead.
-const MAX_BODY: usize = 48 * 1024 * 1024;
+pub(super) const MAX_BODY: usize = 48 * 1024 * 1024;
 const MAX_LAYOUT: usize = 8 * 1024 * 1024;
 
 pub fn routes() -> Router<AppState> {
@@ -54,14 +54,14 @@ pub fn validate_path(path: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
-fn validate_text(text: &str) -> Result<(), ApiError> {
+pub(super) fn validate_text(text: &str) -> Result<(), ApiError> {
     if text.len() > MAX_TEXT {
         return Err(ApiError::BadRequest("text is larger than 16 MiB".into()));
     }
     Ok(())
 }
 
-fn validate_layout(layout: &str) -> Result<(), ApiError> {
+pub(super) fn validate_layout(layout: &str) -> Result<(), ApiError> {
     if layout.len() > MAX_LAYOUT {
         return Err(ApiError::BadRequest("layout is larger than 8 MiB".into()));
     }

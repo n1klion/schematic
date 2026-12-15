@@ -16,6 +16,7 @@ pub enum Changed {
     Comments,
     Revision,
     Files,
+    Proposals,
 }
 
 impl Changed {
@@ -24,6 +25,7 @@ impl Changed {
             Self::Comments => "comments",
             Self::Revision => "revision",
             Self::Files => "files",
+            Self::Proposals => "proposals",
         }
     }
 }
@@ -57,6 +59,27 @@ pub enum Event {
         revision_id: Uuid,
         number: i32,
         author_id: Option<Uuid>,
+        token_id: Option<Uuid>,
+    },
+    /// A proposal was submitted: owners and editors are told.
+    ProposalCreated {
+        project_id: Uuid,
+        number: i32,
+        author_id: Uuid,
+        token_id: Option<Uuid>,
+    },
+    /// A proposal was applied: its author is told.
+    ProposalApplied {
+        project_id: Uuid,
+        number: i32,
+        actor_id: Uuid,
+        token_id: Option<Uuid>,
+    },
+    /// A proposal was rejected: its author is told.
+    ProposalRejected {
+        project_id: Uuid,
+        number: i32,
+        actor_id: Uuid,
         token_id: Option<Uuid>,
     },
     /// Something changed that makes other viewers of the project refresh; nobody is notified.
@@ -148,8 +171,51 @@ pub async fn process(state: &AppState, event: &Event) -> anyhow::Result<()> {
             notify(state, recipients, row).await?;
             changed(state, project_id, Changed::Revision).await
         }
+        Event::ProposalCreated { project_id, number, author_id, token_id } => {
+            let recipients = sqlx::query_scalar(
+                "select user_id from project_members \
+                 where project_id = $1 and role in ('editor', 'owner') and user_id <> $2",
+            )
+            .bind(project_id)
+            .bind(author_id)
+            .fetch_all(&state.db)
+            .await?;
+            proposal_notice(state, "proposal_created", project_id, number, author_id, token_id, Some(recipients)).await
+        }
+        Event::ProposalApplied { project_id, number, actor_id, token_id } => {
+            proposal_notice(state, "proposal_applied", project_id, number, actor_id, token_id, None).await
+        }
+        Event::ProposalRejected { project_id, number, actor_id, token_id } => {
+            proposal_notice(state, "proposal_rejected", project_id, number, actor_id, token_id, None).await
+        }
         Event::ProjectChanged { project_id, what } => changed(state, project_id, what).await,
     }
+}
+
+/// Notifies about a proposal (the excerpt is its title): the given recipients, or, with `None`, the proposal's
+/// author unless that is the actor. Then tells the connected members that the proposals changed.
+async fn proposal_notice(
+    state: &AppState,
+    kind: &'static str,
+    project_id: Uuid,
+    number: i32,
+    actor: Uuid,
+    token_id: Option<Uuid>,
+    recipients: Option<Vec<Uuid>>,
+) -> anyhow::Result<()> {
+    let found: Option<(String, Option<Uuid>)> =
+        sqlx::query_as("select title, created_by from proposals where project_id = $1 and number = $2")
+            .bind(project_id)
+            .bind(number)
+            .fetch_optional(&state.db)
+            .await?;
+    if let Some((title, author)) = found {
+        let recipients = recipients.unwrap_or_else(|| author.filter(|a| *a != actor).into_iter().collect());
+        let mut row = Row::new(kind, project_id, actor, token_id, &title);
+        row.proposal_number = Some(number);
+        notify(state, recipients, row).await?;
+    }
+    changed(state, project_id, Changed::Proposals).await
 }
 
 /// The thread's creator and everyone who commented in it, as far as they are members of the project and not
@@ -183,6 +249,7 @@ struct Row {
     thread_id: Option<Uuid>,
     comment_id: Option<Uuid>,
     revision_number: Option<i32>,
+    proposal_number: Option<i32>,
     actor_id: Option<Uuid>,
     actor_token_id: Option<Uuid>,
     excerpt: String,
@@ -196,6 +263,7 @@ impl Row {
             thread_id: None,
             comment_id: None,
             revision_number: None,
+            proposal_number: None,
             actor_id: Some(actor),
             actor_token_id: token_id,
             excerpt: excerpt(text),
@@ -220,8 +288,9 @@ async fn notify(state: &AppState, mut recipients: Vec<Uuid>, row: Row) -> anyhow
     let ids: Vec<Uuid> = recipients.iter().map(|_| Uuid::now_v7()).collect();
     sqlx::query(
         "insert into notifications \
-            (id, user_id, kind, project_id, thread_id, comment_id, revision_number, actor_id, actor_token_id, excerpt) \
-         select t.id, t.user_id, $3, $4, $5, $6, $7, $8, $9, $10 from unnest($1::uuid[], $2::uuid[]) as t(id, user_id)",
+            (id, user_id, kind, project_id, thread_id, comment_id, revision_number, actor_id, actor_token_id, excerpt, \
+             proposal_number) \
+         select t.id, t.user_id, $3, $4, $5, $6, $7, $8, $9, $10, $11 from unnest($1::uuid[], $2::uuid[]) as t(id, user_id)",
     )
     .bind(&ids)
     .bind(&recipients)
@@ -233,6 +302,7 @@ async fn notify(state: &AppState, mut recipients: Vec<Uuid>, row: Row) -> anyhow
     .bind(row.actor_id)
     .bind(row.actor_token_id)
     .bind(&row.excerpt)
+    .bind(row.proposal_number)
     .execute(&state.db)
     .await?;
 
