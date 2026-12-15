@@ -88,7 +88,7 @@ docker compose up -d db
 DATABASE_URL=postgres://schematic:schematic@127.0.0.1:5433/schematic cargo test --all
 ```
 
-With the server running, `scripts/dev-seed.sh` creates a local development user (`dev@schematic.test` / `schematic-dev`).
+With the server running, `scripts/dev-seed.sh` creates local development users (`dev@schematic.test` and `dev2@schematic.test`, password `schematic-dev`).
 
 ## API for agents
 

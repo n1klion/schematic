@@ -22,7 +22,7 @@ use crate::AppState;
 use crate::access::{Access, Role, project_access};
 use crate::auth::{MaybeUser, User};
 use crate::error::ApiError;
-use crate::events::{Event, emit};
+use crate::events::{Changed, Event, emit};
 use crate::extract::{J, P, Q, ShareToken};
 
 const MAX_BODY: usize = 10_000;
@@ -460,7 +460,7 @@ async fn create(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    emit(&state, Event::CommentCreated { project_id: id, thread_id, comment_id, author_id: user.id }).await;
+    emit(&state, Event::ThreadCreated { project_id: id, thread_id, comment_id, author_id: user.id });
     Ok((StatusCode::CREATED, Json(one_thread(&state.db, id, thread_id).await?)))
 }
 
@@ -505,7 +505,7 @@ async fn reply(
         }
         other => other?,
     };
-    emit(&state, Event::CommentCreated { project_id: id, thread_id, comment_id, author_id: user.id }).await;
+    emit(&state, Event::CommentReplied { project_id: id, thread_id, comment_id, author_id: user.id });
     let row: CommentRow =
         sqlx::query_as(&format!("{SELECT_COMMENT} where c.id = $1")).bind(comment_id).fetch_one(&state.db).await?;
     Ok((StatusCode::CREATED, Json(comment_json(&row))))
@@ -557,6 +557,7 @@ async fn edit(
     let row: CommentRow =
         sqlx::query_as(&format!("{SELECT_COMMENT} where c.id = $1")).bind(comment_id).fetch_one(&mut *tx).await?;
     tx.commit().await?;
+    emit(&state, Event::ProjectChanged { project_id: id, what: Changed::Comments });
     Ok(Json(comment_json(&row)))
 }
 
@@ -584,6 +585,7 @@ async fn remove(
         sqlx::query("delete from comment_threads where id = $1").bind(thread_id).execute(&mut *tx).await?;
     }
     tx.commit().await?;
+    emit(&state, Event::ProjectChanged { project_id: id, what: Changed::Comments });
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -619,8 +621,13 @@ async fn set_resolved(
     .execute(&state.db)
     .await?
     .rows_affected();
-    if resolve && changed == 1 {
-        emit(&state, Event::ThreadResolved { project_id: id, thread_id, resolved_by: user.id }).await;
+    if changed == 1 {
+        let event = if resolve {
+            Event::ThreadResolved { project_id: id, thread_id, resolved_by: user.id }
+        } else {
+            Event::ProjectChanged { project_id: id, what: Changed::Comments }
+        };
+        emit(&state, event);
     }
     Ok(Json(one_thread(&state.db, id, thread_id).await?))
 }

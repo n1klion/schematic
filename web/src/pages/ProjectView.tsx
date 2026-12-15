@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ThreadAnchor } from "../api/comments";
 import { ApiError } from "../api/client";
+import { listThreads } from "../api/comments";
 import {
   type FileFull,
   type FileInfo,
@@ -37,7 +38,8 @@ import { tableLabel } from "../inspector/describe";
 import { type FileSaveState, type FileSaver, createFileSaver } from "../project/fileSaver";
 import { validatePath } from "../project/paths";
 import { ShareDialog } from "../project/ShareDialog";
-import { Link, navigate, revisionPath } from "../router";
+import { useRealtime, useRealtimeConnected } from "../realtime/hooks";
+import { Link, navigate, revisionPath, useThreadParam } from "../router";
 import { AuthMenu, AuthModal } from "../ui/AuthMenu";
 import { ContextMenu, type MenuItem } from "../ui/ContextMenu";
 import { DiagnosticList } from "../ui/DiagnosticList";
@@ -100,6 +102,8 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
   const [historyKey, setHistoryKey] = useState(0);
   const [compareDraft, setCompareDraft] = useState<number | null>(null);
   const [rev, setRev] = useState<RevisionDetail | null>(null);
+  /** Someone else saved the open file while this tab has no unsaved edits. */
+  const [remoteUpdate, setRemoteUpdate] = useState(false);
   const readOnly = revision !== null;
   const refreshRef = useRef(onRefresh);
   refreshRef.current = onRefresh;
@@ -108,7 +112,8 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
   const activePath = files?.find((f) => f.id === activeId)?.path ?? "";
 
   // Comments: counts of the project (the open file's markers are a filter of them) and the right-column panel.
-  const comments = useComments(pid, user?.id);
+  const live = useRealtimeConnected();
+  const comments = useComments(pid, user?.id, live);
   const { refresh: refreshComments } = comments;
   const markerFile = readOnly ? null : activeId;
   const fileCounts = useMemo(() => countsOfFile(comments.counts, markerFile), [comments.counts, markerFile]);
@@ -189,6 +194,7 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
         },
       });
       cur.current = ctx;
+      setRemoteUpdate(false);
       setConflict(false);
       setSaveState("idle");
       setSaveError(null);
@@ -315,6 +321,32 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
     }
   };
 
+  // Live updates: the socket only says what changed (also in this user's other tabs); this tab refetches it.
+  const resync = (what: "comments" | "revision" | "files") => {
+    if (what === "comments") return refreshComments();
+    onRefresh(); // has_unpublished_changes, latest_revision
+    if (what === "revision") return setHistoryKey((k) => k + 1);
+    refreshFiles()
+      .then((list) => {
+        const c = cur.current;
+        const latest = c && list.find((f) => f.id === c.file.id);
+        // Never replace the text under the editor: with unsaved edits the save will report the conflict as usual.
+        if (c && latest && latest.version > c.ver.v && !c.saver.unsaved) setRemoteUpdate(true);
+      })
+      .catch(() => {});
+  };
+  const resyncRef = useRef(resync);
+  resyncRef.current = resync;
+  useRealtime("project_changed", (m) => {
+    if (m.project_id === pid) resyncRef.current(m.what);
+  });
+  // Nothing is queued while the socket is down: after it comes back, look at everything again.
+  const wasLive = useRef(live);
+  useEffect(() => {
+    if (live && !wasLive.current) for (const what of ["comments", "revision", "files"] as const) resyncRef.current(what);
+    wasLive.current = live;
+  }, [live]);
+
   // "Join project": shown to a signed-in user who arrived via a link that gives more than their membership.
   const token = getShareToken(pid);
   const [joinRole, setJoinRole] = useState<Role | null>(null);
@@ -424,6 +456,41 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
     const ti = schema.tables.findIndex((t) => t.id === a.table);
     return ti >= 0 && viewer.available.has(ti) ? () => viewer.pick(ti) : undefined;
   };
+
+  // `?thread=<id>` (from a notification): show that thread's panel, in its file. The param is consumed.
+  const threadParam = useThreadParam();
+  const [pendingThread, setPendingThread] = useState<string | null>(threadParam);
+  useEffect(() => {
+    if (threadParam) setPendingThread(threadParam);
+  }, [threadParam]);
+  const view = useRef({ activeId, readOnly });
+  view.current = { activeId, readOnly };
+  const filesLoaded = files !== null;
+  useEffect(() => {
+    if (!pendingThread || !filesLoaded) return;
+    let cancelled = false;
+    const done = (path: string) => {
+      navigate(path, { replace: true }); // without the query
+      setPendingThread(null);
+    };
+    listThreads(pid, { status: "all" }).then(
+      (threads) => {
+        if (cancelled) return;
+        const t = threads.find((x) => x.id === pendingThread);
+        if (!t) return done(location.pathname);
+        const anchor = anchorOf(t);
+        const other = t.file_id !== null && (t.file_id !== view.current.activeId || view.current.readOnly);
+        done(other ? `/p/${pid}/f/${t.file_id}` : location.pathname);
+        setHistoryOpen(false);
+        setCompareDraft(null);
+        setCpanel({ kind: "thread", anchor, compose: false, fromList: false, seq: ++commentSeq.current });
+      },
+      () => !cancelled && done(location.pathname),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [pendingThread, filesLoaded, pid]);
 
   const diagnostics = schema?.diagnostics ?? [];
   const sourceReadOnly = !canEdit || readOnly;
@@ -611,6 +678,15 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
               <button onClick={() => void reload()}>Reload (discard my changes)</button>
               <button className="plain" onClick={() => void overwrite()}>
                 Overwrite
+              </button>
+            </div>
+          )}
+          {remoteUpdate && !conflict && !readOnly && (
+            <div className="banner" role="status">
+              <span>Updated by someone.</span>
+              <button onClick={() => void reload()}>Reload</button>
+              <button className="plain" onClick={() => setRemoteUpdate(false)}>
+                Dismiss
               </button>
             </div>
           )}

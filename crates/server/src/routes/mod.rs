@@ -3,10 +3,12 @@ mod comments;
 mod files;
 mod health;
 mod members;
+mod notifications;
 mod openapi;
 mod projects;
 mod revisions;
 mod share;
+mod ws;
 
 use axum::routing::get;
 use axum::{Router, middleware};
@@ -29,6 +31,8 @@ pub fn api() -> Router<AppState> {
         .nest("/projects/{id}/members", members::routes())
         .nest("/projects/{id}/share-links", share::link_routes())
         .nest("/share", share::routes())
+        .nest("/notifications", notifications::routes())
+        .merge(ws::routes())
         .fallback(not_found)
         .layer(middleware::from_fn(crate::auth::same_origin_only))
 }
@@ -84,6 +88,10 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("delete", "/api/projects/{id}/share-links/{link_id}"),
     ("get", "/api/share/{token}"),
     ("post", "/api/share/{token}/join"),
+    ("get", "/api/notifications"),
+    ("get", "/api/notifications/unread_count"),
+    ("post", "/api/notifications/read"),
+    ("get", "/api/ws"),
 ];
 
 #[cfg(test)]
@@ -123,7 +131,7 @@ mod tests {
             for (method, op) in item.as_object().unwrap() {
                 let id = op["operationId"].as_str().unwrap_or_else(|| panic!("{method} {path}: no operationId"));
                 assert!(ids.insert(id.to_owned()), "duplicate operationId {id}");
-                let ok = op["responses"].as_object().unwrap().keys().any(|c| c.starts_with('2'));
+                let ok = op["responses"].as_object().unwrap().keys().any(|c| c.starts_with('2') || c == "101");
                 assert!(ok, "{method} {path}: no 2xx response");
             }
         }

@@ -8,7 +8,7 @@ use argon2::password_hash::rand_core::OsRng;
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use axum::extract::{FromRequestParts, Request};
 use axum::http::request::Parts;
-use axum::http::{HeaderMap, Method, header};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, Uri, header};
 use axum::middleware::Next;
 use axum::response::Response;
 use base64::Engine;
@@ -205,20 +205,34 @@ impl FromRequestParts<AppState> for CurrentUser {
 /// host comes in `X-Forwarded-Host` (the Vite dev proxy and most proxies set it), which is accepted as well.
 pub async fn same_origin_only(req: Request, next: Next) -> Result<Response, ApiError> {
     if !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS)
-        && let Some(origin) = req.headers().get(header::ORIGIN)
+        && req.headers().contains_key(header::ORIGIN)
+        && !origin_matches_host(req.headers(), req.uri())
     {
-        let origin_host = origin.to_str().ok().and_then(|o| o.split_once("://")).map(|(_, host)| host);
-        let headers = req.headers();
-        let value = |name| headers.get(name).and_then(|h: &axum::http::HeaderValue| h.to_str().ok());
-        let host = value(header::HOST).or_else(|| req.uri().authority().map(|a| a.as_str()));
-        // A proxy may append several hosts; the first one is the client-facing host.
-        let forwarded = value(axum::http::HeaderName::from_static("x-forwarded-host"))
-            .map(|h| h.split(',').next().unwrap_or("").trim());
-        if origin_host.is_none() || (origin_host != host && origin_host != forwarded) {
-            return Err(ApiError::Forbidden("cross-origin requests are not allowed".into()));
-        }
+        return Err(ApiError::Forbidden("cross-origin requests are not allowed".into()));
     }
     Ok(next.run(req).await)
+}
+
+/// True when the request has an `Origin` header whose authority equals the `Host` the request was sent to (or
+/// the first `X-Forwarded-Host`). False for a missing, malformed or foreign `Origin`.
+pub fn origin_matches_host(headers: &HeaderMap, uri: &Uri) -> bool {
+    let value = |name| headers.get(name).and_then(|h: &HeaderValue| h.to_str().ok());
+    let Some(origin_host) = value(header::ORIGIN).and_then(|o| o.split_once("://")).map(|(_, host)| host) else {
+        return false;
+    };
+    let host = value(header::HOST).or_else(|| uri.authority().map(|a| a.as_str()));
+    // A proxy may append several hosts; the first one is the client-facing host.
+    let forwarded =
+        value(HeaderName::from_static("x-forwarded-host")).map(|h| h.split(',').next().unwrap_or("").trim());
+    Some(origin_host) == host || Some(origin_host) == forwarded
+}
+
+/// Whether the session behind this token still exists and has not expired.
+pub async fn session_alive(db: &PgPool, token: &str) -> Result<bool, ApiError> {
+    Ok(sqlx::query_scalar("select exists (select 1 from sessions where token_hash = $1 and expires_at > now())")
+        .bind(token_hash(token))
+        .fetch_one(db)
+        .await?)
 }
 
 /// A fresh random token (32 bytes, base64url) for sessions and share links.

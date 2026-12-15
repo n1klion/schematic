@@ -20,7 +20,10 @@ async fn serves_the_openapi_document(db: PgPool) {
     for (path, item) in spec["paths"].as_object().unwrap() {
         for (method, op) in item.as_object().unwrap() {
             assert!(op["operationId"].is_string(), "{method} {path}: operationId");
-            assert!(op["responses"].as_object().unwrap().keys().any(|c| c.starts_with('2')), "{method} {path}: 2xx");
+            assert!(
+                op["responses"].as_object().unwrap().keys().any(|c| c.starts_with('2') || c == "101"),
+                "{method} {path}: 2xx"
+            );
         }
     }
 }

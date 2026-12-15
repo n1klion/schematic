@@ -13,6 +13,7 @@ use crate::AppState;
 use crate::access::{Role, project_access};
 use crate::auth::MaybeUser;
 use crate::error::ApiError;
+use crate::events::{Changed, Event, emit};
 use crate::extract::{J, P, ShareToken};
 
 /// Largest schema text accepted (the target schema is about 12 MB).
@@ -158,6 +159,7 @@ async fn create(
     .await
     .map_err(unique_path)?;
     touch_project(&state, id).await?;
+    emit(&state, Event::ProjectChanged { project_id: id, what: Changed::Files });
     let diagnostics = diagnostics(body.text).await?;
     Ok((
         StatusCode::CREATED,
@@ -220,6 +222,7 @@ async fn save(
     if let Some(layout) = &body.layout {
         validate_layout(layout)?;
     }
+    let text_changed = body.text.is_some();
     let mut tx = state.db.begin().await?;
     // With threads on the file a text change has to move their anchors, which needs the old text (the row is
     // locked until commit). Files without threads never pay for the second parse.
@@ -266,6 +269,9 @@ async fn save(
     };
     tx.commit().await?;
     touch_project(&state, id).await?;
+    if text_changed {
+        emit(&state, Event::ProjectChanged { project_id: id, what: Changed::Files });
+    }
     Ok(Json(json!({ "version": version, "updated_at": rfc3339(updated_at), "diagnostics": diagnostics })))
 }
 
@@ -305,6 +311,7 @@ async fn rename(
         .await?;
     tx.commit().await?;
     touch_project(&state, id).await?;
+    emit(&state, Event::ProjectChanged { project_id: id, what: Changed::Files });
     Ok(Json(json!({ "id": file_id, "path": body.path, "updated_at": rfc3339(updated_at) })))
 }
 
@@ -325,5 +332,6 @@ async fn remove(
         return Err(ApiError::not_found("file not found"));
     }
     touch_project(&state, id).await?;
+    emit(&state, Event::ProjectChanged { project_id: id, what: Changed::Files });
     Ok(StatusCode::NO_CONTENT)
 }

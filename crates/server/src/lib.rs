@@ -6,6 +6,8 @@ pub mod config;
 pub mod error;
 pub mod events;
 mod extract;
+pub mod hub;
+pub mod notifications;
 mod routes;
 
 use std::time::Duration;
@@ -36,6 +38,14 @@ async fn robots() -> impl IntoResponse {
 pub struct AppState {
     pub db: PgPool,
     pub config: Config,
+    /// Open WebSockets of this process (see `hub.rs`).
+    pub hub: hub::Hub,
+}
+
+impl AppState {
+    pub fn new(db: PgPool, config: Config) -> Self {
+        Self { db, config, hub: hub::Hub::new() }
+    }
 }
 
 /// Connects to Postgres and applies the embedded migrations.

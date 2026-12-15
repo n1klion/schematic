@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import * as auth from "../api/auth";
 import { ApiError } from "../api/client";
+import { NotificationBell } from "../notifications/NotificationBell";
 
 /** The signed-in user (null when anonymous or when the server is unreachable), with sign-in/out actions. */
 export function useAuth() {
@@ -40,6 +41,7 @@ export function AuthMenu({ user, onUser, onSignOut }: { user: auth.User | null; 
   if (user) {
     return (
       <div className="auth-menu">
+        <NotificationBell />
         <span className="user-name" title={user.email}>
           {user.name}
         </span>

@@ -13,7 +13,7 @@ async fn main() -> anyhow::Result<()> {
     let db = connect_db(&config.database_url).await.context("connecting to the database")?;
     let listener = TcpListener::bind(config.bind).await.with_context(|| format!("binding {}", config.bind))?;
     tracing::info!("listening on {}, serving {}", config.bind, config.static_dir.display());
-    axum::serve(listener, app(AppState { db, config })).with_graceful_shutdown(shutdown()).await?;
+    axum::serve(listener, app(AppState::new(db, config))).with_graceful_shutdown(shutdown()).await?;
     tracing::info!("shut down");
     Ok(())
 }

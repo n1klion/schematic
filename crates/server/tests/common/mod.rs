@@ -34,7 +34,7 @@ pub fn test_app_with(db: PgPool, tweak: impl FnOnce(&mut Config)) -> (Router, Te
     std::fs::write(dir.path().join("assets/x.js"), "console.log(1)").unwrap();
     let mut config = config(&dir);
     tweak(&mut config);
-    (app(AppState { db, config }), dir)
+    (app(AppState::new(db, config)), dir)
 }
 
 pub async fn send(app: &Router, request: Request<Body>) -> (StatusCode, HeaderMap, String) {

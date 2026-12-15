@@ -46,6 +46,10 @@
     {
       "name": "share",
       "description": "Share links"
+    },
+    {
+      "name": "notifications",
+      "description": "In-app notifications and the WebSocket that pushes them"
     }
   ],
   "paths": {
@@ -1912,6 +1916,177 @@
           }
         }
       }
+    },
+    "/api/notifications": {
+      "get": {
+        "operationId": "listNotifications",
+        "summary": "List the notifications of the signed-in user, newest first",
+        "tags": [
+          "notifications"
+        ],
+        "description": "Only projects the user is still a member of. Page with `before` set to the id of the last item.",
+        "parameters": [
+          {
+            "name": "unread_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "description": "A notification id or an RFC 3339 timestamp, exclusive",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 30
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Notifications",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Notification"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/notifications/unread_count": {
+      "get": {
+        "operationId": "unreadNotificationCount",
+        "summary": "Number of unread notifications",
+        "tags": [
+          "notifications"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The count",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "count": {
+                      "type": "integer",
+                      "format": "int64"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "count"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/notifications/read": {
+      "post": {
+        "operationId": "markNotificationsRead",
+        "summary": "Mark notifications as read",
+        "tags": [
+          "notifications"
+        ],
+        "description": "Other open tabs of the user get an `unread` WebSocket message.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarkReadRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Marked"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/ws": {
+      "get": {
+        "operationId": "connectWebSocket",
+        "summary": "WebSocket for notifications and change hints",
+        "tags": [
+          "notifications"
+        ],
+        "description": "Upgrade to a WebSocket. Needs a session cookie (share-link visitors cannot connect) and an `Origin` header that matches the `Host` (or `X-Forwarded-Host`); 403 otherwise. The server sends JSON text messages `{\"type\":\"unread\",\"count\":n}` (also right after connecting), `{\"type\":\"notification\",\"notification\":<Notification>}` and `{\"type\":\"project_changed\",\"project_id\":\"...\",\"what\":\"comments\"|\"revision\"|\"files\"}`, and pings every 30 s. Messages from the client are ignored. See docs/api.md.",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Switching protocols"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3444,6 +3619,156 @@
         "required": [
           "body"
         ]
+      },
+      "Notification": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "thread_created",
+              "reply",
+              "thread_resolved",
+              "revision_published"
+            ]
+          },
+          "project": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "name"
+            ]
+          },
+          "thread_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Set for the comment kinds"
+          },
+          "comment_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The new comment (thread_created, reply)"
+          },
+          "revision_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Set for revision_published"
+          },
+          "actor": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CommentUser"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who did it; null once the user is deleted"
+          },
+          "anchor": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "table": {
+                    "type": "string",
+                    "description": "Table id, e.g. `db.users`"
+                  },
+                  "column": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "table",
+                  "column"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The thread's current anchor (follows renames); null for revisions"
+          },
+          "excerpt": {
+            "type": "string",
+            "description": "First ~140 characters of the comment (for thread_resolved: of the thread's first comment) or of the revision message"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "read_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "kind",
+          "project",
+          "thread_id",
+          "comment_id",
+          "revision_number",
+          "actor",
+          "anchor",
+          "excerpt",
+          "created_at",
+          "read_at"
+        ]
+      },
+      "MarkReadRequest": {
+        "type": "object",
+        "description": "Either `ids` or `all: true`",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 500
+          },
+          "all": {
+            "type": "boolean"
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Limits the update to one project"
+          }
+        },
+        "additionalProperties": false
       }
     }
   }

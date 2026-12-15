@@ -58,6 +58,18 @@ export function navigate(path: string, opts?: { replace?: boolean }) {
   window.dispatchEvent(new Event(EVENT));
 }
 
+/** The thread id of `?thread=<id>` in a URL search string (as set by a notification), or null. */
+export function parseThreadParam(search: string): string | null {
+  const v = new URLSearchParams(search).get("thread");
+  return v !== null && /^[0-9a-fA-F-]{8,64}$/.test(v) ? v.toLowerCase() : null;
+}
+
+/** The current `?thread=` of the address bar; re-renders on navigation. */
+export function useThreadParam(): string | null {
+  const search = useSyncExternalStore(subscribe, () => location.search);
+  return parseThreadParam(search);
+}
+
 /** The current route; re-renders on navigation and on back/forward. */
 export function useRoute(): Route {
   const pathname = useSyncExternalStore(subscribe, () => location.pathname);

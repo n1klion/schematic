@@ -188,3 +188,66 @@ A project always keeps at least one owner: removing or downgrading the last one 
 
 The token is shown once, in the `POST` answer; `url_path` is `/s/<token>`, the page the web app opens. The web app then
 sends the token in `X-Share-Token` on every API call.
+
+## Notifications
+
+In-app only (no email). A notification is created per recipient, never for the actor, only for current members of the
+project, one per person per event:
+
+| `kind`               | When                                  | Recipients                                              |
+| -------------------- | ------------------------------------- | ------------------------------------------------------- |
+| `thread_created`     | a thread is created                   | owners and editors                                      |
+| `reply`              | a reply is posted                     | the thread's participants (its creator and everyone who commented in it) |
+| `thread_resolved`    | a thread is resolved (not on reopen)  | the thread's participants                               |
+| `revision_published` | a revision is published               | all members                                             |
+
+Notifications of projects you are no longer a member of (or deleted ones) are hidden and not counted.
+
+| Method and path                                          | Result |
+| -------------------------------------------------------- | ------ |
+| `GET /api/notifications?unread_only=&before=&limit=`     | items, newest first. `limit` 1 to 100 (default 30); `before` is the id of the last item of the previous page (or an RFC 3339 time), exclusive |
+| `GET /api/notifications/unread_count`                    | `{count}` |
+| `POST /api/notifications/read`                           | `{ids: [...]}` (at most 500) or `{all: true}`, optionally with `{project_id}` to limit it to one project -> 204 |
+
+All need a session. An item:
+
+```json
+{ "id": "...", "kind": "reply", "project": { "id": "...", "name": "Shop" },
+  "thread_id": "...", "comment_id": "...", "revision_number": null,
+  "anchor": { "table": "shop.orders", "column": "status" },
+  "actor": { "id": "...", "name": "bob" }, "excerpt": "First 140 characters of the comment...",
+  "created_at": "...", "read_at": null }
+```
+
+`thread_id`, `comment_id` and `anchor` are `null` for `revision_published`, `revision_number` is `null` for the comment
+kinds. `anchor` is not stored: it is the thread's current anchor (it follows renames; `column` is `null` for a table).
+`excerpt` is the comment text (for `thread_resolved`: the thread's first comment) or the revision message, on one line,
+shortened to 140 characters. `actor` is `null` once the user is deleted.
+
+### WebSocket
+
+`GET /api/ws` upgrades to a WebSocket that pushes changes to a signed-in browser tab. Anonymous share-link visitors
+cannot connect (they poll the REST API).
+
+- **Security**: the handshake needs the session cookie (401 without) and an `Origin` header that matches the `Host`
+  or the first `X-Forwarded-Host`; a foreign or missing `Origin` is a 403. The server ignores everything the client
+  sends, pings every 30 s, and closes the socket when the session has ended.
+- **Messages** (JSON text frames, server to client):
+
+```json
+{ "type": "unread", "count": 3 }
+{ "type": "notification", "notification": { "...": "same shape as an item of GET /api/notifications" } }
+{ "type": "project_changed", "project_id": "...", "what": "comments" }
+```
+
+`unread` is sent right after connecting and whenever the count changes (new notification, or `POST .../read` from any
+tab). `project_changed` goes to every connected member of the project, the actor's other tabs included, and carries no
+content: the client refetches what it shows. `what` is `comments` (a comment or thread was created, edited, deleted,
+resolved or reopened), `revision` (published or restored) or `files` (a file was created, renamed or deleted, its text
+was saved, or a revision was restored). Layout-only saves are not announced.
+
+- **Delivery**: best effort. Nothing is queued while a client is offline: after (re)connecting the client should
+  reload what it shows. A client that does not keep up is disconnected and reconnects.
+- **Single instance**: the connection registry is in the memory of one server process (`crates/server/src/hub.rs`).
+  Running several instances would need a shared bus between them (for example Postgres `LISTEN` / `NOTIFY`); that is
+  not implemented.

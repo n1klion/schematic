@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isPlainClick, matchRoute, revisionPath } from "./router";
+import { isPlainClick, matchRoute, parseThreadParam, revisionPath } from "./router";
 
 describe("matchRoute", () => {
   it("matches the static routes", () => {
@@ -48,5 +48,21 @@ describe("isPlainClick", () => {
     expect(isPlainClick({ ...base, ctrlKey: true })).toBe(false);
     expect(isPlainClick({ ...base, metaKey: true })).toBe(false);
     expect(isPlainClick({ ...base, defaultPrevented: true })).toBe(false);
+  });
+});
+
+describe("parseThreadParam", () => {
+  it("reads the thread id of a query string", () => {
+    const id = "019e0000-0000-7000-8000-00000000abcd";
+    expect(parseThreadParam(`?thread=${id}`)).toBe(id);
+    expect(parseThreadParam(`?a=1&thread=${id.toUpperCase()}`)).toBe(id);
+  });
+
+  it("ignores a missing, empty or malformed value", () => {
+    expect(parseThreadParam("")).toBeNull();
+    expect(parseThreadParam("?thread=")).toBeNull();
+    expect(parseThreadParam("?file=abc")).toBeNull();
+    expect(parseThreadParam("?thread=<script>")).toBeNull();
+    expect(parseThreadParam("?thread=abc")).toBeNull();
   });
 });

@@ -1,4 +1,5 @@
 import { useLayoutEffect } from "react";
+import { useRealtimeConnection } from "./realtime/hooks";
 import { useRoute } from "./router";
 import { useAuth } from "./ui/AuthMenu";
 import { useTheme } from "./ui/ThemeToggle";
@@ -12,6 +13,7 @@ export function App() {
   const route = useRoute();
   const auth = useAuth();
   const theme = useTheme();
+  useRealtimeConnection(auth.user !== null);
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme.effective;
   }, [theme.effective]);
