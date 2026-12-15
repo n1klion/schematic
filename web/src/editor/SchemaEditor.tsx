@@ -6,9 +6,11 @@ import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { bracketMatching, foldGutter, foldKeymap, foldService, indentOnInput, indentUnit } from "@codemirror/language";
 import { lintGutter, lintKeymap, setDiagnostics, type Diagnostic as LintDiagnostic } from "@codemirror/lint";
 import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
-import { ChangeSet, Compartment, EditorState, StateEffect, StateField, type Text } from "@codemirror/state";
-import { Decoration, type DecorationSet, EditorView, drawSelection, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
+import { ChangeSet, Compartment, EditorState, RangeSet, StateEffect, StateField, type Text } from "@codemirror/state";
+import { Decoration, type DecorationSet, EditorView, GutterMarker, drawSelection, gutter, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
 import { type Ref, useEffect, useImperativeHandle, useRef, useState } from "react";
+import type { Count, ThreadAnchor } from "../api/comments";
+import { resolveMarkers } from "../comments/markers";
 import type { Schema } from "../model";
 import { completeSchema, findTableOfPath } from "./completion";
 import { createOffsetMap } from "./offsets";
@@ -28,6 +30,8 @@ export interface SchemaEditorProps {
   /** Go to table: ctrl/cmd-click, F12 or the quick pick. */
   onGotoTable: (table: number) => void;
   onFormat: () => void;
+  /** A comment marker in the gutter was clicked. */
+  onCommentMarker?: (anchor: ThreadAnchor) => void;
   onReady?: () => void;
   ref?: Ref<EditorHandle>;
 }
@@ -74,6 +78,36 @@ const highlightField = StateField.define<DecorationSet>({
     return d;
   },
   provide: (f) => EditorView.decorations.from(f),
+});
+
+// --- Comment markers: a gutter mark on the lines of commented tables and columns. ----------------------------------
+
+class CommentMarker extends GutterMarker {
+  constructor(
+    readonly anchor: ThreadAnchor,
+    readonly open: number,
+  ) {
+    super();
+  }
+  eq(other: GutterMarker) {
+    return other instanceof CommentMarker && other.open === this.open && other.anchor.table === this.anchor.table && other.anchor.column === this.anchor.column;
+  }
+  toDOM() {
+    const el = document.createElement("span");
+    el.className = "cm-comment-marker";
+    el.textContent = "💬";
+    el.title = `${this.open} open ${this.open === 1 ? "thread" : "threads"}`;
+    return el;
+  }
+}
+
+const setCommentMarkers = StateEffect.define<RangeSet<GutterMarker>>();
+const commentMarkers = StateField.define<RangeSet<GutterMarker>>({
+  create: () => RangeSet.empty,
+  update(m, tr) {
+    for (const e of tr.effects) if (e.is(setCommentMarkers)) return e.value;
+    return tr.docChanged ? m.map(tr.changes) : m;
+  },
 });
 
 /** The innermost table whose block contains `pos`, as a schema index. */
@@ -217,6 +251,26 @@ export default function SchemaEditor(props: SchemaEditorProps) {
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const lastCursor = useRef(-1);
   const fileInput = useRef<HTMLInputElement>(null);
+  const counts = useRef<Count[]>([]);
+  /** The last parsed model and the mapping of its byte offsets into the document (exact until the next edit). */
+  const parsedRef = useRef<{ schema: Schema; at: (byte: number, assoc: 1 | -1) => number } | null>(null);
+
+  /** One marker per line that holds the name of a commented table or column. */
+  const applyMarkers = () => {
+    const view = viewRef.current;
+    const p = parsedRef.current;
+    if (!view || !p) return;
+    const byLine = new Map<number, CommentMarker>();
+    const markers = resolveMarkers(p.schema, counts.current).sort((a, b) => (a.column ?? -1) - (b.column ?? -1));
+    for (const m of markers) {
+      const t = p.schema.tables[m.table]!;
+      const col = m.column === null ? undefined : t.columns[m.column];
+      const span = col ? (col.name_span ?? col.span ?? t.span) : (t.name_span ?? t.span);
+      const line = view.state.doc.lineAt(Math.min(view.state.doc.length, p.at(span.start, 1))).from;
+      if (!byLine.has(line)) byLine.set(line, new CommentMarker(m.anchor, m.open));
+    }
+    view.dispatch({ effects: setCommentMarkers.of(RangeSet.of([...byLine].map(([from, mk]) => mk.range(from)), true)) });
+  };
 
   /** Moves the cursor to a table's name and scrolls there. */
   const showTable = (view: EditorView, table: number, select: boolean) => {
@@ -285,6 +339,12 @@ export default function SchemaEditor(props: SchemaEditorProps) {
         lastCursor.current = -1;
         view.dispatch(setDiagnostics(view.state, lint), { effects: setAnchors.of({ schema: parsed, tables, diags }) });
         setSchema(parsed);
+        parsedRef.current = { schema: parsed, at };
+        applyMarkers();
+      },
+      setComments(next) {
+        counts.current = next;
+        applyMarkers();
       },
       replaceAll(text) {
         const view = viewRef.current;
@@ -344,6 +404,23 @@ export default function SchemaEditor(props: SchemaEditorProps) {
           highlightActiveLine(),
           foldGutter(),
           lintGutter(),
+          commentMarkers,
+          gutter({
+            class: "cm-comment-gutter",
+            markers: (v) => v.state.field(commentMarkers),
+            initialSpacer: () => new CommentMarker({ table: "", column: null }, 0),
+            domEventHandlers: {
+              mousedown(v, line) {
+                let hit: CommentMarker | null = null;
+                v.state.field(commentMarkers).between(line.from, line.to, (_f, _t, m) => {
+                  if (m instanceof CommentMarker) hit = m;
+                });
+                if (!hit) return false;
+                cb.current.onCommentMarker?.((hit as CommentMarker).anchor);
+                return true;
+              },
+            },
+          }),
           drawSelection(),
           history(),
           indentOnInput(),

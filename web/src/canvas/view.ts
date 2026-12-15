@@ -1,7 +1,10 @@
 // The diagram view: owns the renderer and the camera, turns pointer and keyboard input into pan, zoom, selection
 // and table drags.
 
+import type { Count, ThreadAnchor } from "../api/comments";
+import { resolveMarkers } from "../comments/markers";
 import type { Schema } from "../model";
+import { type PlacedBadge, buildBadges, hitBadge, placeBadges, rowAt } from "../render/badges";
 import { GlyphAtlas } from "../render/glyphs";
 import { type Camera, Renderer } from "../render/renderer";
 import { distanceToCurve, lineControlPoints } from "../render/lineGeometry";
@@ -43,6 +46,13 @@ type Drag =
     }
   | { kind: "marquee"; x: number; y: number; wx: number; wy: number; base: Set<number>; started: boolean };
 
+/** A table row hit: the slot, the schema table index and the column index (null: the header). */
+export interface RowHit {
+  slot: number;
+  table: number;
+  column: number | null;
+}
+
 export class View {
   readonly atlas = new GlyphAtlas();
   readonly renderer: Renderer;
@@ -61,6 +71,12 @@ export class View {
   selectedRef: number | null = null;
   /** Called when the selected relationship changes. */
   onRefChange: ((ref: number | null) => void) | null = null;
+  /** Called when a comment badge is clicked. */
+  onBadgeClick: ((anchor: ThreadAnchor) => void) | null = null;
+  /** Called on a right click over a table (`column`: the row, null: the header). Return true to suppress the browser's menu. */
+  onContextMenu: ((hit: RowHit, clientX: number, clientY: number) => boolean) | null = null;
+  private comments: Count[] = [];
+  private badges: PlacedBadge[] = [];
   private grid = new Grid();
   private tables: Uint32Array = new Uint32Array(0);
   private allSizes: Float64Array = new Float64Array(0);
@@ -89,6 +105,7 @@ export class View {
     canvas.addEventListener("pointermove", this.onPointerMove);
     canvas.addEventListener("pointerup", this.onPointerUp);
     canvas.addEventListener("pointercancel", this.onPointerUp);
+    canvas.addEventListener("contextmenu", this.onContextMenuEvent);
     canvas.addEventListener("keydown", this.onKeyDown);
     canvas.addEventListener("keyup", this.onKeyUp);
     canvas.addEventListener("blur", this.onBlur);
@@ -102,6 +119,7 @@ export class View {
     this.canvas.removeEventListener("pointermove", this.onPointerMove);
     this.canvas.removeEventListener("pointerup", this.onPointerUp);
     this.canvas.removeEventListener("pointercancel", this.onPointerUp);
+    this.canvas.removeEventListener("contextmenu", this.onContextMenuEvent);
     this.canvas.removeEventListener("keydown", this.onKeyDown);
     this.canvas.removeEventListener("keyup", this.onKeyUp);
     this.canvas.removeEventListener("blur", this.onBlur);
@@ -127,6 +145,7 @@ export class View {
     this.setLines();
     this.renderer.setOverlay(null);
     this.updateGroups();
+    this.rebuildBadges();
     this.fit();
     if (hadSelection) this.onSelectionChange?.([]);
     this.setRef(null);
@@ -144,7 +163,34 @@ export class View {
     this.renderer.top = [...this.selected].sort((a, b) => a - b);
     this.setLines();
     this.updateGroups();
+    this.rebuildBadges();
     this.invalidate();
+  }
+
+  /** Sets the open-thread counts of the shown file; they become badges on the commented rows. */
+  setComments(counts: Count[]) {
+    this.comments = counts;
+    this.rebuildBadges();
+    this.invalidate();
+  }
+
+  /** The comment badge under a world point, if any (a few pixels of slack around it). */
+  hitBadge(x: number, y: number): PlacedBadge | null {
+    return hitBadge(this.badges, this.positions, x, y, 2 / this.camera.zoom);
+  }
+
+  /** The table row under a world point: the slot, its schema table and the column index (null: the header). */
+  hitRow(x: number, y: number): RowHit | null {
+    const slot = this.hit(x, y);
+    if (slot === null || !this.schema) return null;
+    const table = this.tables[slot]!;
+    const count = this.schema.tables[table]?.columns.length ?? 0;
+    return { slot, table, column: rowAt(y - this.positions[slot * 2 + 1]!, count) };
+  }
+
+  /** World coordinates of a pointer event. */
+  worldOf(e: { clientX: number; clientY: number }): [number, number] {
+    return this.world(e);
   }
 
   /** Selects a relationship (highlights its line, clears the table selection); `null` clears it. */
@@ -359,6 +405,20 @@ export class View {
     return xy;
   }
 
+  private rebuildBadges() {
+    const { schema, scene } = this;
+    if (!schema || !scene) return;
+    const slotOf = new Map<number, number>();
+    this.tables.forEach((t, s) => slotOf.set(t, s));
+    const items = [];
+    for (const m of resolveMarkers(schema, this.comments)) {
+      const slot = slotOf.get(m.table);
+      if (slot !== undefined) items.push({ slot, column: m.column, anchor: m.anchor, count: m.open });
+    }
+    this.badges = placeBadges(items, scene.sizes, this.atlas);
+    this.renderer.setBadges(this.badges.length > 0 ? buildBadges(this.badges, this.atlas, this.renderer.theme) : null);
+  }
+
   private setLines() {
     if (!this.schema || !this.scene) return;
     this.lineRefs = [];
@@ -409,6 +469,14 @@ export class View {
 
   private onPointerDown = (e: PointerEvent) => {
     this.canvas.focus({ preventScroll: true });
+    if (e.button === 0 && this.badges.length > 0 && !this.space) {
+      const [bx, by] = this.world(e);
+      const badge = this.hitBadge(bx, by);
+      if (badge) {
+        this.onBadgeClick?.(badge.anchor);
+        return;
+      }
+    }
     if (e.button === 1 || (e.button === 0 && this.space)) {
       e.preventDefault();
       this.canvas.setPointerCapture(e.pointerId);
@@ -448,7 +516,13 @@ export class View {
 
   private onPointerMove = (e: PointerEvent) => {
     const d = this.drag;
-    if (!d) return;
+    if (!d) {
+      if (this.badges.length > 0 && !this.space) {
+        const [x, y] = this.world(e);
+        this.canvas.style.cursor = this.hitBadge(x, y) ? "pointer" : "";
+      }
+      return;
+    }
     if (d.kind === "pan") {
       this.panBy(d.x - e.clientX, d.y - e.clientY);
       d.x = e.clientX;
@@ -491,6 +565,12 @@ export class View {
         this.onMoved?.(move);
       }
     }
+  };
+
+  private onContextMenuEvent = (e: MouseEvent) => {
+    const [x, y] = this.world(e);
+    const hit = this.hitRow(x, y);
+    if (hit && this.onContextMenu?.(hit, e.clientX, e.clientY)) e.preventDefault();
   };
 
   private onKeyDown = (e: KeyboardEvent) => {

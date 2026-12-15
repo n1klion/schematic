@@ -1,3 +1,4 @@
+import type { Count } from "../api/comments";
 import type { Schema } from "../model";
 
 /** What the host can do with the editor (see SchemaEditor). */
@@ -13,6 +14,8 @@ export interface EditorHandle {
   replaceAll(text: string): void;
   /** Scrolls to a table's definition and highlights its name; does not move the cursor or take focus. */
   reveal(table: number): void;
+  /** Sets the open-thread counts of the file: lines of commented tables and columns get a gutter marker. */
+  setComments(counts: Count[]): void;
   gotoDiagnostic(index: number): void;
   hasFocus(): boolean;
   focus(): void;

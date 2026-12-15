@@ -5,6 +5,8 @@ export interface Theme {
   card: string;
   border: string;
   selection: string;
+  /** Comment badges. */
+  comment: string;
   title: string;
   kind: string;
   text: string;
@@ -20,6 +22,7 @@ export const light: Theme = {
   card: "#ffffff",
   border: "#d3d7de",
   selection: "#2f6feb",
+  comment: "#d9480f",
   title: "#ffffff",
   kind: "#ffffffb3",
   text: "#1f2328",
@@ -42,6 +45,7 @@ export const dark: Theme = {
   card: "#25282d",
   border: "#3a3f47",
   selection: "#5b9bff",
+  comment: "#e8590c",
   title: "#ffffff",
   kind: "#ffffffb3",
   text: "#e6e8eb",

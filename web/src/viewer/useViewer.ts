@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SchemaWorker, parseModel } from "../worker/client";
 import type { Schema } from "../model";
-import { View } from "../canvas/view";
+import type { Count, ThreadAnchor } from "../api/comments";
+import { type RowHit, View } from "../canvas/view";
 import { measureTables } from "../render/scene";
 import { dark, light } from "../render/theme";
 import { bench } from "../canvas/bench";
@@ -30,11 +31,19 @@ export interface OpenOptions {
   timings?: Record<string, number>;
 }
 
+/** Pointer events of the canvas that the page reacts to. */
+export interface CanvasEvents {
+  /** A comment badge was clicked. */
+  onBadge?: (anchor: ThreadAnchor) => void;
+  /** A right click on a table row or header (`clientX`, `clientY`); return true to suppress the browser's menu. */
+  onContextMenu?: (hit: RowHit, clientX: number, clientY: number) => boolean;
+}
+
 /**
  * The diagram viewer: owns the canvas `View`, the worker pipeline (load, measure, place) and the selection state.
  * `effective` is the theme to draw with. `onLayout` is called with the new layout JSON after tables were moved; pass nothing to keep moves local.
  */
-export function useViewer(effective: "light" | "dark", onLayout?: (layoutJson: string) => void) {
+export function useViewer(effective: "light" | "dark", onLayout?: (layoutJson: string) => void, events?: CanvasEvents) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const viewRef = useRef<View | null>(null);
   const [schema, setSchema] = useState<Schema | null>(null);
@@ -68,12 +77,16 @@ export function useViewer(effective: "light" | "dark", onLayout?: (layoutJson: s
   effectiveRef.current = effective;
   const onLayoutRef = useRef(onLayout);
   onLayoutRef.current = onLayout;
+  const eventsRef = useRef(events);
+  eventsRef.current = events;
 
   useEffect(() => {
     const view = new View(canvasRef.current!, themes[effectiveRef.current]);
     viewRef.current = view;
     view.onSelectionChange = (slots) => setSelected(slots.map((s) => tablesRef.current[s]!));
     view.onRefChange = setSelRef;
+    view.onBadgeClick = (a) => eventsRef.current?.onBadge?.(a);
+    view.onContextMenu = (hit, x, y) => eventsRef.current?.onContextMenu?.(hit, x, y) ?? false;
     view.onMoved = () => {
       const l = layout.current;
       const diagram = l.diagram;
@@ -222,6 +235,9 @@ export function useViewer(effective: "light" | "dark", onLayout?: (layoutJson: s
     if (slot !== undefined) viewRef.current?.select([slot]);
   }, []);
 
+  /** Shows the open-thread counts of the open file as badges on the canvas. */
+  const setComments = useCallback((counts: Count[]) => viewRef.current?.setComments(counts), []);
+
   const leaveSearch = useCallback(() => viewRef.current?.canvas.focus(), []);
 
   useEffect(() => {
@@ -264,6 +280,7 @@ export function useViewer(effective: "light" | "dark", onLayout?: (layoutJson: s
     switchDiagram,
     pick,
     highlight,
+    setComments,
     leaveSearch,
   };
 }

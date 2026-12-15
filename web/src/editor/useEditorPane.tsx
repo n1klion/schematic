@@ -1,5 +1,6 @@
 // Glue between the code editor and the viewer: live preview, selection sync, formatting and the editor shortcuts.
 
+import type { Count, ThreadAnchor } from "../api/comments";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { type Viewer, formatSchema } from "../viewer/useViewer";
 import { EditorPane } from "./EditorPane";
@@ -24,9 +25,13 @@ interface Options {
   onEdit?: (getText: () => string) => void;
   /** ⌘S. */
   onSave?: () => void;
+  /** Open-thread counts of the shown file: gutter markers. */
+  comments?: Count[];
+  /** A comment marker in the gutter was clicked. */
+  onComment?: (anchor: ThreadAnchor) => void;
 }
 
-export function useEditorPane({ viewer, theme, doc, readOnly, onEdit, onSave }: Options) {
+export function useEditorPane({ viewer, theme, doc, readOnly, onEdit, onSave, comments, onComment }: Options) {
   const [open, setOpen] = useState(false);
   // Once opened, the editor stays mounted (hidden when closed): it holds the document, so unsaved text and the undo
   // history survive closing it.
@@ -40,8 +45,8 @@ export function useEditorPane({ viewer, theme, doc, readOnly, onEdit, onSave }: 
     return () => cancelAnimationFrame(id);
   }, [open]);
   const handle = useRef<EditorHandle | null>(null);
-  const opts = useRef({ viewer, onEdit, onSave });
-  opts.current = { viewer, onEdit, onSave };
+  const opts = useRef({ viewer, onEdit, onSave, onComment });
+  opts.current = { viewer, onEdit, onSave, onComment };
   const pendingGoto = useRef<number | null>(null);
 
   // Live preview: re-parse and re-show a while after the last edit; one run at a time.
@@ -98,6 +103,10 @@ export function useEditorPane({ viewer, theme, doc, readOnly, onEdit, onSave }: 
       pendingGoto.current = null;
     }
   }, [ready, schema, source]);
+
+  useEffect(() => {
+    if (ready) handle.current?.setComments(comments ?? []);
+  }, [ready, comments, schema, source]);
 
   // A table selected on the canvas: show its definition, unless the user is typing.
   const { selected } = viewer;
@@ -161,6 +170,7 @@ export function useEditorPane({ viewer, theme, doc, readOnly, onEdit, onSave }: 
         onCursorTable={(t) => opts.current.viewer.highlight(t)}
         onGotoTable={(t) => opts.current.viewer.pick(t)}
         onFormat={() => void format()}
+        onCommentMarker={(a) => opts.current.onComment?.(a)}
         onReady={() => setReadyKey(doc.key)}
       />
     ) : null;

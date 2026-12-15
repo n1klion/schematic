@@ -17,6 +17,8 @@ interface Props {
   editor?: ReactNode;
   /** The editor column is shown (the editor stays mounted while hidden). */
   editorOpen?: boolean;
+  /** Start a comment from the inspector (table, or table + column); undefined: the user cannot comment. */
+  onComment?: (table: number, column: number | null) => void;
   /** Overlays on the canvas (banners, empty states). */
   overlay?: ReactNode;
   /** Modals and other siblings of the layout. */
@@ -32,7 +34,7 @@ const storedWidth = () => {
 };
 
 /** The viewer layout: header | sidebar | [editor | canvas] | inspector. */
-export function ViewerShell({ viewer: v, header, sidebarTop, sidebarBottom, panel, editor, editorOpen, overlay, children }: Props) {
+export function ViewerShell({ viewer: v, header, sidebarTop, sidebarBottom, panel, editor, editorOpen, onComment, overlay, children }: Props) {
   const [width, setWidth] = useState(storedWidth);
   const work = useRef<HTMLDivElement>(null);
   const drag = (e: PointerEvent<HTMLDivElement>) => {
@@ -101,7 +103,7 @@ export function ViewerShell({ viewer: v, header, sidebarTop, sidebarBottom, pane
       <aside className="inspector">
         {panel ??
           (v.schema && v.inspectorOpen && (
-          <Inspector schema={v.schema} selected={v.selected} selectedRef={v.selRef} available={v.available} onSelectTable={v.pick} />
+          <Inspector schema={v.schema} selected={v.selected} selectedRef={v.selRef} available={v.available} onSelectTable={v.pick} onComment={onComment} />
           ))}
       </aside>
       {children}

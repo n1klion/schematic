@@ -313,7 +313,7 @@ export class Renderer {
   private tableData = new Float32Array(0);
   private atlasTex: WebGLTexture;
   private atlasVersion = -1;
-  private layers: Partial<Record<"groupRects" | "groupLabels" | "lines" | "rects" | "glyphs" | "labels" | "overlay", Layer>> = {};
+  private layers: Partial<Record<"groupRects" | "groupLabels" | "lines" | "rects" | "glyphs" | "labels" | "badgeRects" | "badgeGlyphs" | "overlay", Layer>> = {};
   private scene: Scene | null = null;
   /** Index of a line instance drawn highlighted on top of the other lines (a selected relationship). */
   highlightLine: number | null = null;
@@ -393,6 +393,17 @@ export class Renderer {
     else if (this.layers.overlay) this.layers.overlay.count = 0;
   }
 
+  /** Comment badges (slot-attached, drawn over the cards); `null` removes them. */
+  setBadges(b: { rects: Instances; glyphs: Instances } | null) {
+    if (b) {
+      this.layers.badgeRects = this.layer("rect", b.rects, this.layers.badgeRects);
+      this.layers.badgeGlyphs = this.layer("glyph", b.glyphs, this.layers.badgeGlyphs);
+    } else {
+      if (this.layers.badgeRects) this.layers.badgeRects.count = 0;
+      if (this.layers.badgeGlyphs) this.layers.badgeGlyphs.count = 0;
+    }
+  }
+
   setLines(lines: Instances) {
     this.layers.lines = this.layer("line", lines, this.layers.lines);
   }
@@ -438,6 +449,9 @@ export class Renderer {
         this.draw(layer, view, this.highlightLine, 1, true);
       }
     }
+    // Badges sit outside the cards; the dragged (top) cards are drawn over them below.
+    const { badgeRects, badgeGlyphs } = this.layers;
+    for (const layer of [badgeRects, badgeGlyphs]) if (layer && layer.count > 0) this.draw(layer, view, 0, layer.count);
     if (this.scene && rects && glyphs && labels) {
       const text = far ? labels : glyphs;
       const starts = far ? this.scene.labelStart : this.scene.glyphStart;

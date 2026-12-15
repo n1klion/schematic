@@ -13,9 +13,11 @@ interface Props {
   /** Tables of the shown diagram: only these can be selected on the canvas. */
   available: ReadonlySet<number>;
   onSelectTable: (table: number) => void;
+  /** Start a comment on a table (`column` null) or one of its columns; undefined: the user cannot comment. */
+  onComment?: (table: number, column: number | null) => void;
 }
 
-export const Inspector = memo(function Inspector({ schema, selected, selectedRef, available, onSelectTable }: Props) {
+export const Inspector = memo(function Inspector({ schema, selected, selectedRef, available, onSelectTable, onComment }: Props) {
   const link = (ti: number) => (
     <TableLink schema={schema} table={ti} enabled={available.has(ti)} onSelect={onSelectTable} />
   );
@@ -29,7 +31,7 @@ export const Inspector = memo(function Inspector({ schema, selected, selectedRef
   if (selected.length === 1) {
     return (
       <div className="inspector-body" data-testid="inspector">
-        <TableView schema={schema} ti={selected[0]!} link={link} />
+        <TableView schema={schema} ti={selected[0]!} link={link} onComment={onComment} />
       </div>
     );
   }
@@ -55,7 +57,7 @@ function TableLink({ schema, table, enabled, onSelect }: { schema: Schema; table
   );
 }
 
-function TableView({ schema, ti, link }: { schema: Schema; ti: number; link: LinkFn }) {
+function TableView({ schema, ti, link, onComment }: { schema: Schema; ti: number; link: LinkFn; onComment?: Props["onComment"] }) {
   const t = schema.tables[ti];
   const lines = useMemo(() => describeFor(schema, ti), [schema, ti]);
   if (!t) return null;
@@ -64,6 +66,11 @@ function TableView({ schema, ti, link }: { schema: Schema; ti: number; link: Lin
   return (
     <>
       <h2>{tableLabel(t)}</h2>
+      {onComment && (
+        <button className="small comment-table" onClick={() => onComment(ti, null)}>
+          💬 Comment on table
+        </button>
+      )}
       <dl className="props">
         <dt>Kind</dt>
         <dd>{KIND_NAME[t.kind]}</dd>
@@ -96,7 +103,7 @@ function TableView({ schema, ti, link }: { schema: Schema; ti: number; link: Lin
       <h3>Columns ({t.columns.length})</h3>
       <ul className="plain columns">
         {t.columns.map((c, i) => (
-          <ColumnRow key={i} c={c} />
+          <ColumnRow key={i} c={c} onComment={onComment && (() => onComment(ti, i))} />
         ))}
       </ul>
 
@@ -159,7 +166,7 @@ function QueryBox({ table }: { table: Table }) {
   );
 }
 
-function ColumnRow({ c }: { c: Column }) {
+function ColumnRow({ c, onComment }: { c: Column; onComment?: () => void }) {
   return (
     <li className="column" title={c.note ?? undefined}>
       <div className="line">
@@ -173,6 +180,11 @@ function ColumnRow({ c }: { c: Column }) {
           {c.increment && <span className="badge">AI</span>}
           {c.default && <span className="badge default">= {formatValue(c.default)}</span>}
         </span>
+        {onComment && (
+          <button className="icon col-comment" title={`Comment on ${c.name}`} aria-label={`Comment on ${c.name}`} onClick={onComment}>
+            💬
+          </button>
+        )}
       </div>
       {c.note && <div className="muted col-note">{c.note}</div>}
     </li>

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ThreadAnchor } from "../api/comments";
 import { ApiError } from "../api/client";
 import {
   type FileFull,
@@ -23,21 +24,28 @@ import {
   updateProject,
 } from "../api/projects";
 import { getShareToken } from "../api/shareToken";
+import { CommentsList } from "../comments/CommentsList";
+import { countsOfFile, totalOpen } from "../comments/markers";
+import { ThreadPanel } from "../comments/ThreadPanel";
+import { type AnchorRef, type Who, anchorIn, anchorOf, canComment } from "../comments/threads";
+import { useComments } from "../comments/useComments";
 import { type EditorDoc, useEditorPane } from "../editor/useEditorPane";
 import { FileList } from "../project/FileList";
 import { HistoryPanel } from "../project/HistoryPanel";
 import { PublishModal } from "../project/PublishModal";
+import { tableLabel } from "../inspector/describe";
 import { type FileSaveState, type FileSaver, createFileSaver } from "../project/fileSaver";
 import { validatePath } from "../project/paths";
 import { ShareDialog } from "../project/ShareDialog";
 import { Link, navigate, revisionPath } from "../router";
-import { AuthMenu } from "../ui/AuthMenu";
+import { AuthMenu, AuthModal } from "../ui/AuthMenu";
+import { ContextMenu, type MenuItem } from "../ui/ContextMenu";
 import { DiagnosticList } from "../ui/DiagnosticList";
 import { ConfirmModal, TextPromptModal } from "../ui/Modal";
 import { RoleBadge } from "../ui/RoleBadge";
 import { ThemeToggle } from "../ui/ThemeToggle";
 import type { Env } from "../ui/env";
-import { useViewer } from "../viewer/useViewer";
+import { type CanvasEvents, useViewer } from "../viewer/useViewer";
 import { ViewerShell } from "../viewer/ViewerShell";
 
 /** The open file: its version (bumped by every save) and the saver (text + layout) bound to it. */
@@ -48,6 +56,11 @@ interface FileCtx {
 }
 
 type Dialog = { kind: "publish" } | { kind: "restore"; number: number } | { kind: "share" } | { kind: "new" } | { kind: "rename"; file: FileInfo } | { kind: "delete"; file: FileInfo };
+
+/** What the right column shows for comments: the project list, or the threads of one anchor. */
+type CommentsPanelState =
+  | { kind: "list" }
+  | { kind: "thread"; anchor: AnchorRef; compose: boolean; fromList: boolean; seq: number };
 
 interface Props {
   project: Project;
@@ -91,10 +104,30 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
   const refreshRef = useRef(onRefresh);
   refreshRef.current = onRefresh;
 
+  const activeId = fileId ?? files?.[0]?.id ?? null;
+  const activePath = files?.find((f) => f.id === activeId)?.path ?? "";
+
+  // Comments: counts of the project (the open file's markers are a filter of them) and the right-column panel.
+  const comments = useComments(pid, user?.id);
+  const { refresh: refreshComments } = comments;
+  const markerFile = readOnly ? null : activeId;
+  const fileCounts = useMemo(() => countsOfFile(comments.counts, markerFile), [comments.counts, markerFile]);
+  const who: Who = { userId: user?.id ?? null, role: project.role };
+  const mayComment = canComment(who) && !readOnly && activeId !== null;
+  const [cpanel, setCpanel] = useState<CommentsPanelState | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  const [signIn, setSignIn] = useState(false);
+  const commentSeq = useRef(0);
+
   // Viewers and commenters can move tables, but nothing is saved.
-  const viewer = useViewer(env.theme.effective, (json) => {
-    if (canEditRef.current) cur.current?.saver.scheduleLayout(json);
-  });
+  const canvasEvents = useRef<CanvasEvents>({});
+  const viewer = useViewer(
+    env.theme.effective,
+    (json) => {
+      if (canEditRef.current) cur.current?.saver.scheduleLayout(json);
+    },
+    canvasEvents.current,
+  );
   const { open: openInViewer, clear: clearViewer0, setSidebarOpen } = viewer;
 
   // The source shown in the code editor: the open file (editable for editors) or a revision (always read-only).
@@ -111,6 +144,8 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
     readOnly: !canEdit || revision !== null,
     onEdit: (get) => cur.current?.saver.scheduleText(get),
     onSave: () => void cur.current?.saver.flush(),
+    comments: fileCounts,
+    onComment: (a) => openAnchor(a, false),
   });
 
   const refreshFiles = useCallback(async () => {
@@ -326,9 +361,72 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
   };
 
   const { schema } = viewer;
+
+  /** Opens the threads of an anchor of the open file; `compose`: with the "new thread" box. */
+  const openAnchor = (a: ThreadAnchor, compose: boolean) => {
+    if (activeId === null) return;
+    setHistoryOpen(false);
+    setCompareDraft(null);
+    setCpanel({ kind: "thread", anchor: anchorIn(activeId, activePath, a), compose, fromList: false, seq: ++commentSeq.current });
+  };
+  /** Starts a comment on a table (`column` null) or a column, by schema indices. */
+  const startComment = (ti: number, column: number | null) => {
+    const t = schema?.tables[ti];
+    if (!t || !mayComment) return;
+    openAnchor({ table: t.id, column: column === null ? null : (t.columns[column]?.name ?? null) }, true);
+  };
+  const startCommentRef = useRef(startComment);
+  startCommentRef.current = startComment;
+  const onInspectorComment = useCallback((ti: number, column: number | null) => startCommentRef.current(ti, column), []);
+
+  // Canvas: a click on a badge opens its threads; a right click on a row or header offers to comment.
+  canvasEvents.current.onBadge = (a) => openAnchor(a, false);
+  canvasEvents.current.onContextMenu = (hit, x, y) => {
+    const t = schema?.tables[hit.table];
+    if (!t || !mayComment) return false;
+    const label = tableLabel(t);
+    const col = hit.column === null ? undefined : t.columns[hit.column];
+    setMenu({
+      x,
+      y,
+      items: [{ label: col ? `Comment on ${label}.${col.name}` : `Comment on ${label}`, onClick: () => startComment(hit.table, hit.column) }],
+    });
+    return true;
+  };
+
+  const { setComments: setViewerComments } = viewer;
+  useEffect(() => setViewerComments(fileCounts), [fileCounts, setViewerComments]);
+
+  // C: comment on the selected table.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code !== "KeyC" || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.defaultPrevented) return;
+      const t = e.target;
+      if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return;
+      if (t instanceof Element && (t.closest(".cm-editor") || t.closest("[contenteditable=true]"))) return;
+      if (document.querySelector(".modal-backdrop")) return;
+      if (viewer.selected.length !== 1) return;
+      e.preventDefault();
+      startCommentRef.current(viewer.selected[0]!, null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [viewer.selected]);
+
+  /** A thread chosen in the list: switch to its file (if it still exists) and show it. */
+  const openThread = (anchor: AnchorRef) => {
+    if (anchor.fileId !== null && (anchor.fileId !== activeId || readOnly)) navigate(`/p/${pid}/f/${anchor.fileId}`);
+    setCpanel({ kind: "thread", anchor, compose: false, fromList: true, seq: ++commentSeq.current });
+  };
+
+  const showOnCanvas = (a: AnchorRef): (() => void) | undefined => {
+    if (!schema || readOnly || loading || a.fileId === null || a.fileId !== activeId) return undefined;
+    const ti = schema.tables.findIndex((t) => t.id === a.table);
+    return ti >= 0 && viewer.available.has(ti) ? () => viewer.pick(ti) : undefined;
+  };
+
   const diagnostics = schema?.diagnostics ?? [];
   const sourceReadOnly = !canEdit || readOnly;
-  const activeId = fileId ?? files?.[0]?.id ?? null;
   const shownError = fileError ?? viewer.error;
 
   return (
@@ -395,7 +493,24 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
               Publish
             </button>
           )}
-          <button aria-pressed={historyOpen} onClick={() => setHistoryOpen((o) => !o)}>
+          <button
+            aria-pressed={cpanel !== null}
+            title="Comments of the project"
+            onClick={() => {
+              setHistoryOpen(false);
+              setCompareDraft(null);
+              setCpanel((c) => (c?.kind === "list" ? null : { kind: "list" }));
+            }}
+          >
+            Comments{totalOpen(comments.counts) > 0 ? ` (${totalOpen(comments.counts)})` : ""}
+          </button>
+          <button
+            aria-pressed={historyOpen}
+            onClick={() => {
+              setCpanel(null);
+              setHistoryOpen((o) => !o);
+            }}
+          >
             History
           </button>
           {canEdit && <button onClick={() => setDialog({ kind: "share" })}>Share</button>}
@@ -418,8 +533,31 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
           />
         )
       }
+      onComment={mayComment ? onInspectorComment : undefined}
       panel={
-        historyOpen ? (
+        cpanel?.kind === "list" ? (
+          <CommentsList
+            projectId={pid}
+            refreshKey={comments.tick}
+            currentFileId={readOnly ? null : activeId}
+            onOpen={(t) => openThread(anchorOf(t))}
+            onClose={() => setCpanel(null)}
+          />
+        ) : cpanel?.kind === "thread" ? (
+          <ThreadPanel
+            key={cpanel.seq}
+            projectId={pid}
+            anchor={cpanel.anchor}
+            compose={cpanel.compose}
+            who={who}
+            refreshKey={comments.tick}
+            onMutated={refreshComments}
+            onShow={showOnCanvas(cpanel.anchor)}
+            onBack={cpanel.fromList ? () => setCpanel({ kind: "list" }) : undefined}
+            onClose={() => setCpanel(null)}
+            onSignIn={() => setSignIn(true)}
+          />
+        ) : historyOpen ? (
           <HistoryPanel
             projectId={pid}
             refreshKey={historyKey}
@@ -481,6 +619,16 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
         </>
       }
     >
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
+      {signIn && (
+        <AuthModal
+          onClose={() => setSignIn(false)}
+          onUser={(u) => {
+            env.auth.setUser(u);
+            setSignIn(false);
+          }}
+        />
+      )}
       {dialog?.kind === "publish" && <PublishModal onPublish={publish} onClose={() => setDialog(null)} />}
       {dialog?.kind === "restore" && (
         <ConfirmModal
