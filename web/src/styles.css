@@ -24,3 +24,10 @@ header {
 .error {
   color: #d33;
 }
+.diagram {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: block;
+  touch-action: none;
+}

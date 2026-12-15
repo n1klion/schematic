@@ -1,5 +1,6 @@
 // Promise-based client of the schema worker.
 
+import type { Schema } from "../model";
 import type { Op, ReplyMessage, RequestMessage, Requests } from "./protocol";
 
 export class SchemaWorker {
@@ -32,4 +33,11 @@ export class SchemaWorker {
     for (const p of this.pending.values()) p.reject(new Error("worker terminated"));
     this.pending.clear();
   }
+}
+
+/** Parses the model JSON returned by `load`; also returns how long it took in ms. */
+export function parseModel(json: string): { schema: Schema; json: number } {
+  const t0 = performance.now();
+  const schema = JSON.parse(json) as Schema;
+  return { schema, json: performance.now() - t0 };
 }

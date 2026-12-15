@@ -1,0 +1,208 @@
+import { describe, expect, it } from "vitest";
+import type { Column, Schema, Table } from "../model";
+import { type Glyph, type GlyphSource, SDF_SIZE } from "./glyphs";
+import {
+  GLYPH_WORDS,
+  GROUP_PADDING,
+  GROUP_TITLE,
+  HEADER,
+  ROW,
+  buildGroups,
+  buildScene,
+  measureTables,
+} from "./scene";
+import { light, rgba } from "./theme";
+
+/** Monospace fake: every glyph advances `SDF_SIZE / 2` (half an em) and has a 1x1 atlas rect. */
+const atlas: GlyphSource = {
+  glyph(): Glyph {
+    return { u: 0, v: 0, w: 1, h: 1, left: 0, top: 0, advance: SDF_SIZE / 2 };
+  },
+};
+/** Width of one character at `px`. */
+const cw = (px: number) => px / 2;
+
+const col = (name: string, ty = "int", pk = false): Column => ({
+  name,
+  ty: { text: ty, name: ty, array_dims: 0 },
+  pk,
+  not_null: false,
+  unique: false,
+  increment: false,
+  default: null,
+  note: null,
+  fk: false,
+  embed: null,
+  enum_type: null,
+  options: [],
+});
+
+const table = (name: string, columns: Column[], extra: Partial<Table> = {}): Table => ({
+  id: name,
+  database: 0,
+  kind: "table",
+  schema: null,
+  name,
+  columns,
+  indexes: [],
+  color: null,
+  note: null,
+  query: null,
+  owner: null,
+  options: [],
+  span: { start: 0, end: 0 },
+  ...extra,
+});
+
+const schemaOf = (tables: Table[], groups: Schema["groups"] = []): Schema => ({
+  project: null,
+  databases: [{ name: "db", engine: "postgres", note: null }],
+  tables,
+  refs: [],
+  enums: [],
+  groups,
+  diagrams: [],
+  diagnostics: [],
+});
+
+const small = schemaOf([
+  table("a", [col("id", "int", true), col("name", "text")]),
+  table("b", []),
+  table("c", [col("x"), col("y"), col("z")], { kind: "view" }),
+]);
+
+describe("measureTables", () => {
+  it("clamps width to 160..420 and sets height from the column count", () => {
+    const wide = table("w", [col("c".repeat(80), "text")]);
+    const s = schemaOf([...small.tables, wide]);
+    const sizes = measureTables(s, atlas);
+    expect(sizes.length).toBe(8);
+    expect(sizes[0]).toBe(160);
+    expect(sizes[1]).toBe(HEADER + ROW * 2);
+    expect(sizes[3]).toBe(HEADER + ROW); // no columns still reserves one row
+    expect(sizes[5]).toBe(HEADER + ROW * 3);
+    expect(sizes[6]).toBe(420);
+  });
+
+  it("grows between the limits with the widest row", () => {
+    // 20 name chars + 4 type chars at 12px (6px each), plus padding 2 * 10 and 16 spacing.
+    const s = schemaOf([table("t", [col("n".repeat(20), "text")])]);
+    expect(measureTables(s, atlas)[0]).toBe(Math.ceil(24 * cw(12) + 20 + 16));
+  });
+});
+
+describe("buildScene", () => {
+  const sizes = measureTables(small, atlas);
+  const slots = new Uint32Array([2, 0, 1]); // slot order differs from schema order
+
+  it("keeps slot ranges monotonic with 3 rects per table", () => {
+    const sc = buildScene(small, slots, sizes, atlas, light);
+    expect(sc.rectStart.length).toBe(4);
+    expect(sc.glyphStart.length).toBe(4);
+    for (let s = 0; s < 3; s++) {
+      expect(sc.rectStart[s + 1]! - sc.rectStart[s]!).toBe(3);
+      expect(sc.glyphStart[s + 1]!).toBeGreaterThanOrEqual(sc.glyphStart[s]!);
+    }
+    expect(sc.rectStart[0]).toBe(0);
+    expect(sc.rectStart[3]).toBe(sc.rects.count);
+    expect(sc.glyphStart[3]).toBe(sc.glyphs.count);
+    expect(sc.sizes[0]).toBe(sizes[4]); // slot 0 is table 2
+    expect(sc.sizes[1]).toBe(sizes[5]);
+  });
+
+  it("emits a glyph per visible character", () => {
+    const sc = buildScene(small, slots, sizes, atlas, light);
+    // slot 1 is table "a": title "a" + "id" + "int" + "name" + "text"
+    expect(sc.glyphStart[2]! - sc.glyphStart[1]!).toBe(1 + 2 + 3 + 4 + 4);
+    // slot 2 is table "b" with no columns and no kind label: title only
+    expect(sc.glyphStart[3]! - sc.glyphStart[2]!).toBe(1);
+  });
+
+  it("truncates long text with an ellipsis inside the card", () => {
+    const long = schemaOf([table("t", [col("c".repeat(100), "int")]), table("t".repeat(100), [])]);
+    const sz = measureTables(long, atlas);
+    const sc = buildScene(long, new Uint32Array([0, 1]), sz, atlas, light);
+    // Title of the second table: width 420, max title width 400 -> (400 - ellipsis) / 6.5 chars at 13px.
+    const titleGlyphs = sc.glyphStart[2]! - sc.glyphStart[1]!;
+    expect(titleGlyphs).toBe(Math.floor(400 / cw(13))); // chars + ellipsis, ellipsis taking one slot
+    // Every glyph's right edge stays within the card.
+    for (let s = 0; s < 2; s++) {
+      const w = sc.sizes[s * 2]!;
+      for (let g = sc.glyphStart[s]!; g < sc.glyphStart[s + 1]!; g++) {
+        const x = sc.glyphs.f32[g * GLYPH_WORDS]!;
+        const scale = sc.glyphs.f32[g * GLYPH_WORDS + 2]!;
+        expect(x + (SDF_SIZE / 2) * scale).toBeLessThanOrEqual(w + 1e-6);
+      }
+    }
+    // The truncated column name is shorter than the original 100 chars and ends with the ellipsis glyph.
+    const colGlyphs = sc.glyphStart[1]! - sc.glyphStart[0]! - 1 - 3; // minus title "t" and type "int"
+    expect(colGlyphs).toBeLessThan(100);
+    expect(colGlyphs).toBeGreaterThan(1);
+  });
+});
+
+describe("buildGroups", () => {
+  it("wraps member tables with padding and a title strip", () => {
+    const s = schemaOf(small.tables, [
+      { name: "G", color: null, note: null, tables: [0, 1, 9] }, // 9 is not placed
+      { name: "empty", color: null, note: null, tables: [2] }, // not in the scene
+    ]);
+    const sizes = measureTables(s, atlas);
+    const sc = buildScene(s, new Uint32Array([0, 1]), sizes, atlas, light);
+    const positions = new Float32Array([100, 200, 400, 50]);
+    const g = buildGroups(s, sc, positions, atlas, light);
+    expect(g.rects.count).toBe(1);
+    const f = g.rects.f32;
+    const x1 = Math.max(100 + sc.sizes[0]!, 400 + sc.sizes[2]!);
+    const y1 = Math.max(200 + sc.sizes[1]!, 50 + sc.sizes[3]!);
+    expect(f[0]).toBe(100 - GROUP_PADDING);
+    expect(f[1]).toBe(50 - GROUP_PADDING - GROUP_TITLE);
+    expect(f[2]).toBe(x1 + GROUP_PADDING - (100 - GROUP_PADDING));
+    expect(f[3]).toBe(y1 + GROUP_PADDING - (50 - GROUP_PADDING - GROUP_TITLE));
+    expect(g.glyphs.count).toBe(1); // title "G"
+  });
+});
+
+describe("rgba", () => {
+  it("packs r in the low byte and alpha in the high byte", () => {
+    expect(rgba("#ff8000")).toBe(0xff0080ff);
+    expect(rgba("#0a141e")).toBe(0xff1e140a);
+  });
+
+  it("expands short forms", () => {
+    expect(rgba("#f80")).toBe(rgba("#ff8800"));
+    expect(rgba("#f80c")).toBe(rgba("#ff8800cc"));
+  });
+
+  it("reads alpha from #rrggbbaa and applies the multiplier", () => {
+    expect(rgba("#ff880080") >>> 24).toBe(0x80);
+    expect(rgba("#ff8800") >>> 24).toBe(255);
+    expect(rgba("#ff8800", 0.5) >>> 24).toBe(Math.round(127.5));
+    expect(rgba("#ff880080", 0.5) >>> 24).toBe(64);
+  });
+
+  it("falls back to gray for invalid or missing input", () => {
+    expect(rgba(undefined)).toBe(rgba("#888888"));
+    expect(rgba("nonsense")).toBe(rgba("#888888"));
+    expect(rgba("#zzz", 0.5)).toBe(rgba("#888888", 0.5));
+  });
+});
+
+describe("timing", () => {
+  it.skip("builds a 3,600-table schema (manual: remove .skip)", () => {
+    const tables = Array.from({ length: 3600 }, (_, i) =>
+      table(
+        `table_${i}`,
+        Array.from({ length: 20 }, (_, j) => col(`column_name_${j}`, j % 3 ? "varchar(255)" : "bigint", j === 0)),
+      ),
+    );
+    const s = schemaOf(tables);
+    const order = Uint32Array.from(tables, (_, i) => i);
+    const t0 = performance.now();
+    const sizes = measureTables(s, atlas);
+    const t1 = performance.now();
+    const sc = buildScene(s, order, sizes, atlas, light);
+    const t2 = performance.now();
+    console.log(`measure ${(t1 - t0).toFixed(1)} ms, build ${(t2 - t1).toFixed(1)} ms, glyphs ${sc.glyphs.count}`);
+  });
+});

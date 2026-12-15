@@ -1,12 +1,19 @@
 // Messages between the app and the schema worker. Every request has an id; the reply carries the same id.
 
-import type { Schema, Style } from "../model";
+import type { Style } from "../model";
 
 export interface Requests {
-  /** Parse a schema and lay out a diagram from a stored layout (or automatically). */
+  /** Parse a schema. The model is returned as JSON text (see `parseModel`): a string transfers far faster than the
+   * parsed object, which would be structured-cloned. */
   load: {
-    args: { text: string; layout: string; diagram: string };
-    result: { schema: Schema; tables: Uint32Array; positions: Float64Array; timings: Record<string, number> };
+    args: { text: string };
+    result: { modelJson: string; timings: Record<string, number> };
+  };
+  /** Tables of a diagram (the main one if `diagram` is unknown) and their positions from a stored layout; tables
+   * without a stored position are placed automatically. `sizes`: `[w, h]` per schema table. */
+  place: {
+    args: { layout: string; diagram: string; sizes?: Float64Array };
+    result: { diagram: string; tables: Uint32Array; positions: Float64Array };
   };
   /** Auto-arrange the loaded schema's diagram. */
   arrange: {

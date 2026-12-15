@@ -12,6 +12,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@mapbox/tiny-sdf": "^2.3.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

@@ -4,3 +4,4 @@ dist/
 .DS_Store
 crates/wasm/pkg*/
 web/src/wasm/pkg/
+web/public/stress*.schm

@@ -1,0 +1,363 @@
+// WebGL2 renderer: instanced rounded rects and SDF glyphs. Table positions and flags live in a float texture
+// (one texel per slot), so moving or selecting a table is a single texel upload.
+
+import { SDF_SIZE, type GlyphAtlas } from "./glyphs";
+import { GLYPH_WORDS, type Instances, RECT_WORDS, type Scene } from "./scene";
+import { type Theme, rgbaFloat } from "./theme";
+
+export interface Camera {
+  /** World point at the top-left corner of the canvas. */
+  x: number;
+  y: number;
+  zoom: number;
+}
+
+const TABLE_TEX_WIDTH = 1024;
+/** Text smaller than this many CSS pixels on screen is not drawn. */
+const MIN_TEXT_PX = 3.5;
+
+const COMMON = /* glsl */ `#version 300 es
+precision highp float;
+precision highp int;
+uniform vec4 u_view;      // camera x, camera y, zoom, device pixel ratio
+uniform vec2 u_size;      // canvas size in CSS pixels
+uniform highp sampler2D u_tables;
+const uint NO_SLOT = 0xffffffffu;
+vec4 tableData(uint slot) {
+  if (slot == NO_SLOT) return vec4(0.0);
+  return texelFetch(u_tables, ivec2(int(slot % ${TABLE_TEX_WIDTH}u), int(slot / ${TABLE_TEX_WIDTH}u)), 0);
+}
+vec4 clip(vec2 world) {
+  vec2 p = (world - u_view.xy) * u_view.z / u_size * 2.0 - 1.0;
+  return vec4(p.x, -p.y, 0.0, 1.0);
+}
+`;
+
+const RECT_VS = /* glsl */ `${COMMON}
+in vec2 a_corner;
+in vec4 a_rect;
+in vec4 a_fill;
+in vec4 a_stroke;
+in float a_radius;
+in uint a_slot;
+out vec2 v_p;
+out vec2 v_half;
+out float v_radius;
+out vec4 v_fill;
+out vec4 v_stroke;
+out float v_strokeWidth;
+void main() {
+  vec4 t = tableData(a_slot);
+  float zoom = u_view.z;
+  bool selected = t.z > 0.5 && a_stroke.a > 0.0;
+  float pad = 3.0 / zoom;   // room for the stroke and antialiasing, in world units
+  vec2 size = a_rect.zw;
+  vec2 local = -pad + a_corner * (size + 2.0 * pad);
+  gl_Position = clip(a_rect.xy + t.xy + local);
+  v_p = (local - size * 0.5) * zoom;   // CSS pixels from the rect center
+  v_half = size * 0.5 * zoom;
+  v_radius = min(a_radius * zoom, min(v_half.x, v_half.y));
+  v_fill = vec4(a_fill.rgb * a_fill.a, a_fill.a);
+  vec4 stroke = selected ? vec4(0.184, 0.435, 0.922, 1.0) : a_stroke;
+  v_stroke = vec4(stroke.rgb * stroke.a, stroke.a);
+  v_strokeWidth = selected ? 2.0 : 1.0;
+}`;
+
+const RECT_FS = /* glsl */ `#version 300 es
+precision highp float;
+uniform vec4 u_view;
+in vec2 v_p;
+in vec2 v_half;
+in float v_radius;
+in vec4 v_fill;
+in vec4 v_stroke;
+in float v_strokeWidth;
+out vec4 color;
+void main() {
+  vec2 q = abs(v_p) - v_half + v_radius;
+  float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - v_radius;   // CSS pixels, < 0 inside
+  float px = 1.0 / u_view.w;
+  float outer = clamp(0.5 - d / px, 0.0, 1.0);
+  float inner = v_stroke.a > 0.0 ? clamp(0.5 - (d + v_strokeWidth) / px, 0.0, 1.0) : outer;
+  color = v_fill * inner + v_stroke * (outer - inner);
+  if (color.a <= 0.0) discard;
+}`;
+
+const GLYPH_VS = /* glsl */ `${COMMON}
+in vec2 a_corner;
+in vec3 a_pos;      // x, y, scale
+in uvec4 a_uv;      // atlas x, y, w, h in texels
+in vec4 a_color;
+in uint a_slot;
+uniform vec2 u_atlasSize;
+uniform float u_minPx;
+out vec2 v_uv;
+out vec4 v_color;
+void main() {
+  float screenPx = a_pos.z * ${SDF_SIZE}.0 * u_view.z;
+  if (screenPx < u_minPx) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
+  vec4 t = tableData(a_slot);
+  vec2 size = vec2(a_uv.zw) * a_pos.z;
+  gl_Position = clip(a_pos.xy + t.xy + a_corner * size);
+  v_uv = (vec2(a_uv.xy) + a_corner * vec2(a_uv.zw)) / u_atlasSize;
+  v_color = vec4(a_color.rgb * a_color.a, a_color.a);
+}`;
+
+const GLYPH_FS = /* glsl */ `#version 300 es
+precision highp float;
+uniform sampler2D u_atlas;
+in vec2 v_uv;
+in vec4 v_color;
+out vec4 color;
+void main() {
+  float d = texture(u_atlas, v_uv).r;
+  float w = max(fwidth(d) * 0.75, 0.02);
+  float a = smoothstep(0.75 - w, 0.75 + w, d);
+  if (a <= 0.0) discard;
+  color = v_color * a;
+}`;
+
+interface Program {
+  program: WebGLProgram;
+  uniforms: Record<string, WebGLUniformLocation | null>;
+  attribs: Record<string, number>;
+}
+
+interface Layer {
+  buffer: WebGLBuffer;
+  vao: WebGLVertexArrayObject;
+  count: number;
+  kind: "rect" | "glyph";
+}
+
+export class Renderer {
+  readonly gl: WebGL2RenderingContext;
+  private rectProgram: Program;
+  private glyphProgram: Program;
+  private corners: WebGLBuffer;
+  private tableTex: WebGLTexture;
+  private tableData = new Float32Array(0);
+  private atlasTex: WebGLTexture;
+  private atlasVersion = -1;
+  private layers: Partial<Record<"groupRects" | "groupGlyphs" | "rects" | "glyphs", Layer>> = {};
+  private scene: Scene | null = null;
+  /** Slots drawn again on top of everything (the ones being dragged). */
+  top: number[] = [];
+  width = 1;
+  height = 1;
+  dpr = 1;
+
+  constructor(
+    readonly canvas: HTMLCanvasElement,
+    readonly atlas: GlyphAtlas,
+    public theme: Theme,
+  ) {
+    const gl = canvas.getContext("webgl2", { antialias: false, premultipliedAlpha: true, alpha: false });
+    if (!gl) throw new Error("WebGL2 is not available");
+    this.gl = gl;
+    this.rectProgram = program(gl, RECT_VS, RECT_FS);
+    this.glyphProgram = program(gl, GLYPH_VS, GLYPH_FS);
+    this.corners = gl.createBuffer()!;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.corners);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+    this.tableTex = gl.createTexture()!;
+    this.atlasTex = gl.createTexture()!;
+    for (const tex of [this.tableTex, this.atlasTex]) {
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    }
+    gl.bindTexture(gl.TEXTURE_2D, this.tableTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.bindTexture(gl.TEXTURE_2D, this.atlasTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  }
+
+  resize(width: number, height: number, dpr: number) {
+    this.width = width;
+    this.height = height;
+    this.dpr = dpr;
+    this.canvas.width = Math.round(width * dpr);
+    this.canvas.height = Math.round(height * dpr);
+  }
+
+  setScene(scene: Scene, positions: Float32Array) {
+    this.scene = scene;
+    this.top = [];
+    this.layers.rects = this.layer("rect", scene.rects, this.layers.rects);
+    this.layers.glyphs = this.layer("glyph", scene.glyphs, this.layers.glyphs);
+    const n = scene.tables.length;
+    const rows = Math.max(1, Math.ceil(n / TABLE_TEX_WIDTH));
+    this.tableData = new Float32Array(TABLE_TEX_WIDTH * rows * 4);
+    for (let s = 0; s < n; s++) {
+      this.tableData[s * 4] = positions[s * 2]!;
+      this.tableData[s * 4 + 1] = positions[s * 2 + 1]!;
+    }
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, this.tableTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, TABLE_TEX_WIDTH, rows, 0, gl.RGBA, gl.FLOAT, this.tableData);
+  }
+
+  setGroups(g: { rects: Instances; glyphs: Instances }) {
+    this.layers.groupRects = this.layer("rect", g.rects, this.layers.groupRects);
+    this.layers.groupGlyphs = this.layer("glyph", g.glyphs, this.layers.groupGlyphs);
+  }
+
+  /** Moves one table. */
+  setPosition(slot: number, x: number, y: number) {
+    this.tableData[slot * 4] = x;
+    this.tableData[slot * 4 + 1] = y;
+    this.uploadTexel(slot);
+  }
+
+  setSelected(slot: number, selected: boolean) {
+    this.tableData[slot * 4 + 2] = selected ? 1 : 0;
+    this.uploadTexel(slot);
+  }
+
+  private uploadTexel(slot: number) {
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, this.tableTex);
+    const texel = this.tableData.subarray(slot * 4, slot * 4 + 4);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, slot % TABLE_TEX_WIDTH, Math.floor(slot / TABLE_TEX_WIDTH), 1, 1, gl.RGBA, gl.FLOAT, texel);
+  }
+
+  render(camera: Camera) {
+    const gl = this.gl;
+    if (this.atlas.version !== this.atlasVersion) {
+      gl.bindTexture(gl.TEXTURE_2D, this.atlasTex);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, this.atlas.size, this.atlas.size, 0, gl.RED, gl.UNSIGNED_BYTE, this.atlas.data);
+      this.atlasVersion = this.atlas.version;
+    }
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    gl.clearColor(...rgbaFloat(this.theme.background));
+    gl.clear(gl.COLOR_BUFFER_BIT);
+
+    const view = [camera.x, camera.y, camera.zoom, this.dpr] as const;
+    const { groupRects, groupGlyphs, rects, glyphs } = this.layers;
+    for (const layer of [groupRects, groupGlyphs, rects, glyphs]) {
+      if (layer && layer.count > 0) this.draw(layer, view, 0, layer.count);
+    }
+    if (this.scene && rects && glyphs) {
+      for (const s of this.top) {
+        const r0 = this.scene.rectStart[s]!;
+        const g0 = this.scene.glyphStart[s]!;
+        this.draw(rects, view, r0, this.scene.rectStart[s + 1]! - r0);
+        this.draw(glyphs, view, g0, this.scene.glyphStart[s + 1]! - g0);
+      }
+    }
+  }
+
+  /** Draws instances `[first, first + count)` of a layer. WebGL2 has no base instance, so the attributes are
+   * re-pointed at the first instance. */
+  private draw(layer: Layer, view: readonly [number, number, number, number], first: number, count: number) {
+    if (count <= 0) return;
+    const gl = this.gl;
+    const p = layer.kind === "rect" ? this.rectProgram : this.glyphProgram;
+    gl.useProgram(p.program);
+    gl.uniform4f(p.uniforms.u_view!, ...view);
+    gl.uniform2f(p.uniforms.u_size!, this.width, this.height);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.tableTex);
+    gl.uniform1i(p.uniforms.u_tables!, 0);
+    if (layer.kind === "glyph") {
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, this.atlasTex);
+      gl.uniform1i(p.uniforms.u_atlas!, 1);
+      gl.uniform2f(p.uniforms.u_atlasSize!, this.atlas.size, this.atlas.size);
+      gl.uniform1f(p.uniforms.u_minPx!, MIN_TEXT_PX);
+    }
+    gl.bindVertexArray(layer.vao);
+    if (first > 0) this.pointAttributes(layer, first);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
+    if (first > 0) this.pointAttributes(layer, 0);
+    gl.bindVertexArray(null);
+  }
+
+  private layer(kind: "rect" | "glyph", inst: Instances, old?: Layer): Layer {
+    const gl = this.gl;
+    const layer = old ?? { buffer: gl.createBuffer()!, vao: gl.createVertexArray()!, count: 0, kind };
+    gl.bindBuffer(gl.ARRAY_BUFFER, layer.buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, inst.bytes, gl.STATIC_DRAW);
+    layer.count = inst.count;
+    gl.bindVertexArray(layer.vao);
+    const p = kind === "rect" ? this.rectProgram : this.glyphProgram;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.corners);
+    gl.enableVertexAttribArray(p.attribs.a_corner!);
+    gl.vertexAttribPointer(p.attribs.a_corner!, 2, gl.FLOAT, false, 0, 0);
+    this.pointAttributes(layer, 0);
+    gl.bindVertexArray(null);
+    return layer;
+  }
+
+  /** Points the per-instance attributes of the bound VAO at instance `first`. */
+  private pointAttributes(layer: Layer, first: number) {
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, layer.buffer);
+    if (layer.kind === "rect") {
+      const a = this.rectProgram.attribs;
+      const stride = RECT_WORDS * 4;
+      const o = first * stride;
+      attrib(gl, a.a_rect!, 4, gl.FLOAT, false, stride, o);
+      attrib(gl, a.a_fill!, 4, gl.UNSIGNED_BYTE, true, stride, o + 16);
+      attrib(gl, a.a_stroke!, 4, gl.UNSIGNED_BYTE, true, stride, o + 20);
+      attrib(gl, a.a_radius!, 1, gl.FLOAT, false, stride, o + 24);
+      attribInt(gl, a.a_slot!, 1, gl.UNSIGNED_INT, stride, o + 28);
+    } else {
+      const a = this.glyphProgram.attribs;
+      const stride = GLYPH_WORDS * 4;
+      const o = first * stride;
+      attrib(gl, a.a_pos!, 3, gl.FLOAT, false, stride, o);
+      attribInt(gl, a.a_uv!, 4, gl.UNSIGNED_SHORT, stride, o + 12);
+      attrib(gl, a.a_color!, 4, gl.UNSIGNED_BYTE, true, stride, o + 20);
+      attribInt(gl, a.a_slot!, 1, gl.UNSIGNED_INT, stride, o + 24);
+    }
+  }
+}
+
+function attrib(gl: WebGL2RenderingContext, loc: number, size: number, type: number, norm: boolean, stride: number, offset: number) {
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc, size, type, norm, stride, offset);
+  gl.vertexAttribDivisor(loc, 1);
+}
+
+function attribInt(gl: WebGL2RenderingContext, loc: number, size: number, type: number, stride: number, offset: number) {
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribIPointer(loc, size, type, stride, offset);
+  gl.vertexAttribDivisor(loc, 1);
+}
+
+function program(gl: WebGL2RenderingContext, vs: string, fs: string): Program {
+  const p = gl.createProgram()!;
+  for (const [type, src] of [
+    [gl.VERTEX_SHADER, vs],
+    [gl.FRAGMENT_SHADER, fs],
+  ] as const) {
+    const s = gl.createShader(type)!;
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(`shader: ${gl.getShaderInfoLog(s)}`);
+    gl.attachShader(p, s);
+  }
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`program: ${gl.getProgramInfoLog(p)}`);
+  const uniforms: Program["uniforms"] = {};
+  for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) as number; i < n; i++) {
+    const name = gl.getActiveUniform(p, i)!.name;
+    uniforms[name] = gl.getUniformLocation(p, name);
+  }
+  const attribs: Program["attribs"] = {};
+  for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_ATTRIBUTES) as number; i < n; i++) {
+    const name = gl.getActiveAttrib(p, i)!.name;
+    attribs[name] = gl.getAttribLocation(p, name);
+  }
+  return { program: p, uniforms, attribs };
+}
