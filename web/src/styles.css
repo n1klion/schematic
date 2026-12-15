@@ -1382,3 +1382,93 @@ button.thread-item.resolved .excerpt {
 .bell-meta {
   font-size: 12px;
 }
+
+/* Agents and API tokens */
+.badge.agent {
+  margin-left: 4px;
+  color: #fff;
+  background: #1a7f64;
+  border-color: #1a7f64;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 9px;
+  vertical-align: 1px;
+}
+.auth-menu .menu-link {
+  color: var(--muted);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.auth-menu .menu-link:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+table.tokens {
+  width: 100%;
+  border-collapse: collapse;
+}
+table.tokens th,
+table.tokens td {
+  text-align: left;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+table.tokens th {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  font-weight: 600;
+}
+table.tokens code,
+.token-secret,
+.token-snippet {
+  font-family: ui-monospace, Menlo, monospace;
+}
+table.tokens td.projects-cell {
+  max-width: 200px;
+}
+.token-form fieldset {
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  margin: 0;
+  padding: 6px 10px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.token-form legend {
+  font-size: 12px;
+  color: var(--muted);
+  padding: 0 4px;
+}
+.token-form label.check {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+.token-form .project-picks {
+  max-height: 160px;
+  overflow-y: auto;
+  padding-left: 22px;
+}
+.token-warning {
+  border: 1px solid #d4a72c;
+  background: color-mix(in srgb, #d4a72c 14%, transparent);
+  border-radius: 5px;
+  padding: 6px 10px;
+}
+.token-secret,
+.token-snippet {
+  display: block;
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--field);
+  font-size: 12px;
+  word-break: break-all;
+  white-space: pre-wrap;
+  user-select: all;
+}

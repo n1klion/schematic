@@ -3,7 +3,7 @@
   "info": {
     "title": "Schematic REST API",
     "version": "0.1.0",
-    "description": "Everything the web app does is available over this API. Authenticate with the `schematic_session` cookie (POST /api/auth/login) or, for read access to one project, the `X-Share-Token` header (anonymous callers get at most the viewer role). Mutating requests with an `Origin` header must match the `Host`. Errors are `{\"error\": {code, message}}`. Timestamps are RFC 3339; ids are UUIDs.",
+    "description": "Everything the web app does is available over this API. Authenticate with a personal API token (`Authorization: Bearer sch_…`, created in Settings → API tokens), the `schematic_session` cookie (POST /api/auth/login) or, for read access to one project, the `X-Share-Token` header (anonymous callers get at most the viewer role). Tokens act with the role you have in a project, lowered to their scopes (read: viewer, comment: commenter, write: editor and comment); they cannot manage members, share links or tokens, delete projects or use the WebSocket. Mutating requests with an `Origin` header must match the `Host` (not checked for bearer tokens). Errors are `{\"error\": {code, message}}`. Timestamps are RFC 3339; ids are UUIDs.",
     "license": {
       "name": "MIT",
       "identifier": "MIT"
@@ -22,6 +22,10 @@
     {
       "name": "auth",
       "description": "Accounts and sessions"
+    },
+    {
+      "name": "tokens",
+      "description": "Personal API tokens for agents and scripts"
     },
     {
       "name": "projects",
@@ -264,6 +268,9 @@
         "security": [
           {
             "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "responses": {
@@ -293,6 +300,9 @@
         "security": [
           {
             "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "responses": {
@@ -351,8 +361,12 @@
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           }
-        }
+        },
+        "description": "Session only: requests authenticated with an API token get 403."
       }
     },
     "/api/projects/{id}": {
@@ -371,6 +385,9 @@
         "security": [
           {
             "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
           },
           {
             "shareToken": []
@@ -419,6 +436,9 @@
             "cookieAuth": []
           },
           {
+            "bearerAuth": []
+          },
+          {
             "shareToken": []
           }
         ],
@@ -461,6 +481,9 @@
             "cookieAuth": []
           },
           {
+            "bearerAuth": []
+          },
+          {
             "shareToken": []
           }
         ],
@@ -493,6 +516,9 @@
         "security": [
           {
             "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
           },
           {
             "shareToken": []
@@ -542,6 +568,9 @@
         "security": [
           {
             "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
           },
           {
             "shareToken": []
@@ -594,6 +623,9 @@
             "cookieAuth": []
           },
           {
+            "bearerAuth": []
+          },
+          {
             "shareToken": []
           }
         ],
@@ -641,6 +673,9 @@
         "security": [
           {
             "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
           },
           {
             "shareToken": []
@@ -701,6 +736,9 @@
             "cookieAuth": []
           },
           {
+            "bearerAuth": []
+          },
+          {
             "shareToken": []
           }
         ],
@@ -747,6 +785,9 @@
         "security": [
           {
             "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
           },
           {
             "shareToken": []
@@ -804,6 +845,9 @@
             "cookieAuth": []
           },
           {
+            "bearerAuth": []
+          },
+          {
             "shareToken": []
           }
         ],
@@ -856,6 +900,9 @@
             "cookieAuth": []
           },
           {
+            "bearerAuth": []
+          },
+          {
             "shareToken": []
           }
         ],
@@ -906,6 +953,9 @@
             "cookieAuth": []
           },
           {
+            "bearerAuth": []
+          },
+          {
             "shareToken": []
           }
         ],
@@ -953,6 +1003,9 @@
         "security": [
           {
             "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
           },
           {
             "shareToken": []
@@ -1009,6 +1062,9 @@
             "cookieAuth": []
           },
           {
+            "bearerAuth": []
+          },
+          {
             "shareToken": []
           }
         ],
@@ -1051,6 +1107,9 @@
         "security": [
           {
             "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
           },
           {
             "shareToken": []
@@ -1129,6 +1188,9 @@
             "cookieAuth": []
           },
           {
+            "bearerAuth": []
+          },
+          {
             "shareToken": []
           }
         ],
@@ -1179,6 +1241,9 @@
         "security": [
           {
             "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
           },
           {
             "shareToken": []
@@ -1238,6 +1303,9 @@
             "cookieAuth": []
           },
           {
+            "bearerAuth": []
+          },
+          {
             "shareToken": []
           }
         ],
@@ -1293,6 +1361,9 @@
         "security": [
           {
             "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
           },
           {
             "shareToken": []
@@ -1358,6 +1429,9 @@
             "cookieAuth": []
           },
           {
+            "bearerAuth": []
+          },
+          {
             "shareToken": []
           }
         ],
@@ -1409,6 +1483,9 @@
             "cookieAuth": []
           },
           {
+            "bearerAuth": []
+          },
+          {
             "shareToken": []
           }
         ],
@@ -1447,6 +1524,9 @@
         "security": [
           {
             "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
           },
           {
             "shareToken": []
@@ -1496,6 +1576,9 @@
             "cookieAuth": []
           },
           {
+            "bearerAuth": []
+          },
+          {
             "shareToken": []
           }
         ],
@@ -1540,6 +1623,9 @@
             "cookieAuth": []
           },
           {
+            "bearerAuth": []
+          },
+          {
             "shareToken": []
           }
         ],
@@ -1568,7 +1654,7 @@
         "tags": [
           "members"
         ],
-        "description": "Needs the owner role. 404 for an unknown project or email; 409 when already a member.",
+        "description": "Needs the owner role. 404 for an unknown project or email; 409 when already a member. Session only: requests authenticated with an API token get 403.",
         "parameters": [
           {
             "$ref": "#/components/parameters/ProjectId"
@@ -1625,7 +1711,7 @@
         "tags": [
           "members"
         ],
-        "description": "Needs the owner role. 409 when it would leave the project without an owner.",
+        "description": "Needs the owner role. 409 when it would leave the project without an owner. Session only: requests authenticated with an API token get 403.",
         "parameters": [
           {
             "$ref": "#/components/parameters/ProjectId"
@@ -1683,7 +1769,7 @@
         "tags": [
           "members"
         ],
-        "description": "Needs the owner role, or you remove yourself. 409 for the last owner.",
+        "description": "Needs the owner role, or you remove yourself. 409 for the last owner. Session only: requests authenticated with an API token get 403.",
         "parameters": [
           {
             "$ref": "#/components/parameters/ProjectId"
@@ -1723,7 +1809,7 @@
         "tags": [
           "share"
         ],
-        "description": "Needs the editor role.",
+        "description": "Needs the editor role. Session only: requests authenticated with an API token get 403.",
         "parameters": [
           {
             "$ref": "#/components/parameters/ProjectId"
@@ -1732,9 +1818,6 @@
         "security": [
           {
             "cookieAuth": []
-          },
-          {
-            "shareToken": []
           }
         ],
         "responses": {
@@ -1765,7 +1848,7 @@
         "tags": [
           "share"
         ],
-        "description": "Needs the editor role. The role cannot be `owner`.",
+        "description": "Needs the editor role. The role cannot be `owner`. Session only: requests authenticated with an API token get 403.",
         "parameters": [
           {
             "$ref": "#/components/parameters/ProjectId"
@@ -1784,9 +1867,6 @@
         "security": [
           {
             "cookieAuth": []
-          },
-          {
-            "shareToken": []
           }
         ],
         "responses": {
@@ -1819,7 +1899,7 @@
         "tags": [
           "share"
         ],
-        "description": "Needs the editor role.",
+        "description": "Needs the editor role. Session only: requests authenticated with an API token get 403.",
         "parameters": [
           {
             "$ref": "#/components/parameters/ProjectId"
@@ -1831,9 +1911,6 @@
         "security": [
           {
             "cookieAuth": []
-          },
-          {
-            "shareToken": []
           }
         ],
         "responses": {
@@ -1913,8 +1990,12 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           }
-        }
+        },
+        "description": "Session only: requests authenticated with an API token get 403."
       }
     },
     "/api/notifications": {
@@ -1959,6 +2040,9 @@
         "security": [
           {
             "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "responses": {
@@ -1994,6 +2078,9 @@
         "security": [
           {
             "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
           }
         ],
         "responses": {
@@ -2030,7 +2117,7 @@
         "tags": [
           "notifications"
         ],
-        "description": "Other open tabs of the user get an `unread` WebSocket message.",
+        "description": "Other open tabs of the user get an `unread` WebSocket message. Session only: requests authenticated with an API token get 403.",
         "requestBody": {
           "required": true,
           "content": {
@@ -2055,6 +2142,126 @@
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/tokens": {
+      "get": {
+        "operationId": "listTokens",
+        "summary": "List your API tokens",
+        "tags": [
+          "tokens"
+        ],
+        "description": "Includes revoked and expired tokens (never the secret). Session only: requests authenticated with an API token get 403.",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Tokens, newest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ApiToken"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createToken",
+        "summary": "Create an API token",
+        "tags": [
+          "tokens"
+        ],
+        "description": "The `token` is returned only in this response. At most 50 active tokens per user (409). Session only: requests authenticated with an API token get 403.",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiTokenCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The new token, with its secret",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiTokenCreated"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
+    },
+    "/api/tokens/{id}": {
+      "delete": {
+        "operationId": "revokeToken",
+        "summary": "Revoke an API token",
+        "tags": [
+          "tokens"
+        ],
+        "description": "The token stops working immediately; its row stays so that past changes keep showing the agent's name. Session only: requests authenticated with an API token get 403.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TokenId"
+          }
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revoked"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
           }
         }
       }
@@ -2066,7 +2273,7 @@
         "tags": [
           "notifications"
         ],
-        "description": "Upgrade to a WebSocket. Needs a session cookie (share-link visitors cannot connect) and an `Origin` header that matches the `Host` (or `X-Forwarded-Host`); 403 otherwise. The server sends JSON text messages `{\"type\":\"unread\",\"count\":n}` (also right after connecting), `{\"type\":\"notification\",\"notification\":<Notification>}` and `{\"type\":\"project_changed\",\"project_id\":\"...\",\"what\":\"comments\"|\"revision\"|\"files\"}`, and pings every 30 s. Messages from the client are ignored. See docs/api.md.",
+        "description": "Upgrade to a WebSocket. Needs a session cookie (share-link visitors cannot connect) and an `Origin` header that matches the `Host` (or `X-Forwarded-Host`); 403 otherwise. The server sends JSON text messages `{\"type\":\"unread\",\"count\":n}` (also right after connecting), `{\"type\":\"notification\",\"notification\":<Notification>}` and `{\"type\":\"project_changed\",\"project_id\":\"...\",\"what\":\"comments\"|\"revision\"|\"files\"}`, and pings every 30 s. Messages from the client are ignored. See docs/api.md. Session only: requests authenticated with an API token get 403.",
         "security": [
           {
             "cookieAuth": []
@@ -2096,6 +2303,12 @@
         "in": "cookie",
         "name": "schematic_session",
         "description": "Set by signup and login; HttpOnly, 30 days, sliding"
+      },
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "sch_…",
+        "description": "Personal API token (Settings → API tokens, or POST /api/tokens): `Authorization: Bearer sch_…`. A token has the scopes read (always), comment and write, may be limited to some projects, and never acts as owner. An invalid, expired or revoked token is a 401 (the request is not treated as anonymous); a cookie and a share token sent alongside are ignored. Requests with a bearer token skip the `Origin` check."
       },
       "shareToken": {
         "type": "apiKey",
@@ -2180,6 +2393,16 @@
         "in": "path",
         "required": true,
         "description": "Comment id",
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "TokenId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "API token id",
         "schema": {
           "type": "string",
           "format": "uuid"
@@ -2352,6 +2575,49 @@
         "properties": {
           "user": {
             "$ref": "#/components/schemas/User"
+          },
+          "token": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "scopes": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "project_ids": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "name",
+                  "scopes",
+                  "project_ids"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the request was authenticated with an API token"
           }
         },
         "additionalProperties": false,
@@ -2572,6 +2838,17 @@
                 "type": "null"
               }
             ]
+          },
+          "agent": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The API token that made this change (the user is then the token's owner); null for a person"
           }
         },
         "additionalProperties": false,
@@ -2580,7 +2857,8 @@
           "path",
           "version",
           "updated_at",
-          "updated_by"
+          "updated_by",
+          "agent"
         ],
         "description": "`updated_by` is a user name"
       },
@@ -2654,6 +2932,17 @@
           },
           "diagnostics": {
             "$ref": "#/components/schemas/Diagnostics"
+          },
+          "agent": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The API token that made this change (the user is then the token's owner); null for a person"
           }
         },
         "additionalProperties": false,
@@ -2665,7 +2954,8 @@
           "version",
           "updated_at",
           "updated_by",
-          "diagnostics"
+          "diagnostics",
+          "agent"
         ]
       },
       "FileSaved": {
@@ -2924,6 +3214,17 @@
               "changed"
             ],
             "description": "Paths against the previous revision (all added in revision 1)"
+          },
+          "agent": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The API token that made this change (the user is then the token's owner); null for a person"
           }
         },
         "additionalProperties": false,
@@ -2932,7 +3233,8 @@
           "message",
           "created_by",
           "created_at",
-          "summary"
+          "summary",
+          "agent"
         ]
       },
       "RevisionFile": {
@@ -3412,6 +3714,17 @@
           },
           "deleted": {
             "type": "boolean"
+          },
+          "agent": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The API token that made this change (the user is then the token's owner); null for a person"
           }
         },
         "additionalProperties": false,
@@ -3421,7 +3734,8 @@
           "body",
           "created_at",
           "edited_at",
-          "deleted"
+          "deleted",
+          "agent"
         ]
       },
       "CommentUser": {
@@ -3730,6 +4044,17 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "agent": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The API token that made this change (the user is then the token's owner); null for a person"
           }
         },
         "additionalProperties": false,
@@ -3744,7 +4069,8 @@
           "anchor",
           "excerpt",
           "created_at",
-          "read_at"
+          "read_at",
+          "agent"
         ]
       },
       "MarkReadRequest": {
@@ -3769,6 +4095,157 @@
           }
         },
         "additionalProperties": false
+      },
+      "AgentRef": {
+        "type": "object",
+        "properties": {
+          "token_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "description": "The token's name, e.g. `Claude Code` (kept after the token is revoked)"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "token_id",
+          "name"
+        ]
+      },
+      "ApiToken": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string",
+            "description": "First 8 characters after `sch_`, to recognise the token"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "read",
+                "comment",
+                "write"
+              ]
+            },
+            "description": "Always contains `read`; `write` implies `comment`"
+          },
+          "projects": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/CommentUser"
+            },
+            "description": "The projects the token is limited to; null for all projects of the user"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Updated at most once a minute"
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "revoked": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "prefix",
+          "scopes",
+          "projects",
+          "created_at",
+          "last_used_at",
+          "expires_at",
+          "revoked"
+        ]
+      },
+      "ApiTokenCreated": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ApiToken"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "token": {
+                "type": "string",
+                "description": "`sch_` and 43 characters. Shown only here"
+              }
+            },
+            "required": [
+              "token"
+            ]
+          }
+        ]
+      },
+      "ApiTokenCreate": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "For example `Claude Code`"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "read",
+                "comment",
+                "write"
+              ]
+            },
+            "description": "`read` is always included. `comment` allows comments, `write` allows editing files and publishing (and implies `comment`)"
+          },
+          "project_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "minItems": 1,
+            "maxItems": 100,
+            "description": "Limit the token to these projects of yours; omit for all"
+          },
+          "expires_in_days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3650
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ]
       }
     }
   }

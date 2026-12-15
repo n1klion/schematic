@@ -36,6 +36,7 @@ pub enum Event {
         thread_id: Uuid,
         comment_id: Uuid,
         author_id: Uuid,
+        token_id: Option<Uuid>,
     },
     /// A reply was posted to an existing thread.
     CommentReplied {
@@ -43,17 +44,20 @@ pub enum Event {
         thread_id: Uuid,
         comment_id: Uuid,
         author_id: Uuid,
+        token_id: Option<Uuid>,
     },
     ThreadResolved {
         project_id: Uuid,
         thread_id: Uuid,
         resolved_by: Uuid,
+        token_id: Option<Uuid>,
     },
     RevisionPublished {
         project_id: Uuid,
         revision_id: Uuid,
         number: i32,
         author_id: Option<Uuid>,
+        token_id: Option<Uuid>,
     },
     /// Something changed that makes other viewers of the project refresh; nobody is notified.
     ProjectChanged {
@@ -91,7 +95,7 @@ pub fn excerpt(text: &str) -> String {
 /// The fan-out itself; [`emit`] runs it in the background (tests call it directly).
 pub async fn process(state: &AppState, event: &Event) -> anyhow::Result<()> {
     match *event {
-        Event::ThreadCreated { project_id, thread_id, comment_id, author_id } => {
+        Event::ThreadCreated { project_id, thread_id, comment_id, author_id, token_id } => {
             let recipients = sqlx::query_scalar(
                 "select user_id from project_members \
                  where project_id = $1 and role in ('editor', 'owner') and user_id <> $2",
@@ -101,18 +105,18 @@ pub async fn process(state: &AppState, event: &Event) -> anyhow::Result<()> {
             .fetch_all(&state.db)
             .await?;
             let text = comment_text(state, comment_id).await?;
-            let row = Row::new("thread_created", project_id, author_id, &text).thread(thread_id, comment_id);
+            let row = Row::new("thread_created", project_id, author_id, token_id, &text).thread(thread_id, comment_id);
             notify(state, recipients, row).await?;
             changed(state, project_id, Changed::Comments).await
         }
-        Event::CommentReplied { project_id, thread_id, comment_id, author_id } => {
+        Event::CommentReplied { project_id, thread_id, comment_id, author_id, token_id } => {
             let recipients = participants(state, project_id, thread_id, author_id).await?;
             let text = comment_text(state, comment_id).await?;
-            let row = Row::new("reply", project_id, author_id, &text).thread(thread_id, comment_id);
+            let row = Row::new("reply", project_id, author_id, token_id, &text).thread(thread_id, comment_id);
             notify(state, recipients, row).await?;
             changed(state, project_id, Changed::Comments).await
         }
-        Event::ThreadResolved { project_id, thread_id, resolved_by } => {
+        Event::ThreadResolved { project_id, thread_id, resolved_by, token_id } => {
             let recipients = participants(state, project_id, thread_id, resolved_by).await?;
             let first: Option<String> = sqlx::query_scalar(
                 "select body from comments where thread_id = $1 and deleted_at is null order by created_at, id limit 1",
@@ -120,12 +124,12 @@ pub async fn process(state: &AppState, event: &Event) -> anyhow::Result<()> {
             .bind(thread_id)
             .fetch_optional(&state.db)
             .await?;
-            let mut row = Row::new("thread_resolved", project_id, resolved_by, &first.unwrap_or_default());
+            let mut row = Row::new("thread_resolved", project_id, resolved_by, token_id, &first.unwrap_or_default());
             row.thread_id = Some(thread_id);
             notify(state, recipients, row).await?;
             changed(state, project_id, Changed::Comments).await
         }
-        Event::RevisionPublished { project_id, revision_id, number, author_id } => {
+        Event::RevisionPublished { project_id, revision_id, number, author_id, token_id } => {
             let recipients = sqlx::query_scalar(
                 "select user_id from project_members where project_id = $1 and user_id is distinct from $2",
             )
@@ -137,7 +141,8 @@ pub async fn process(state: &AppState, event: &Event) -> anyhow::Result<()> {
                 .bind(revision_id)
                 .fetch_optional(&state.db)
                 .await?;
-            let mut row = Row::new("revision_published", project_id, Uuid::nil(), &message.unwrap_or_default());
+            let mut row =
+                Row::new("revision_published", project_id, Uuid::nil(), token_id, &message.unwrap_or_default());
             row.actor_id = author_id;
             row.revision_number = Some(number);
             notify(state, recipients, row).await?;
@@ -179,11 +184,12 @@ struct Row {
     comment_id: Option<Uuid>,
     revision_number: Option<i32>,
     actor_id: Option<Uuid>,
+    actor_token_id: Option<Uuid>,
     excerpt: String,
 }
 
 impl Row {
-    fn new(kind: &'static str, project_id: Uuid, actor: Uuid, text: &str) -> Self {
+    fn new(kind: &'static str, project_id: Uuid, actor: Uuid, token_id: Option<Uuid>, text: &str) -> Self {
         Self {
             kind,
             project_id,
@@ -191,6 +197,7 @@ impl Row {
             comment_id: None,
             revision_number: None,
             actor_id: Some(actor),
+            actor_token_id: token_id,
             excerpt: excerpt(text),
         }
     }
@@ -213,8 +220,8 @@ async fn notify(state: &AppState, mut recipients: Vec<Uuid>, row: Row) -> anyhow
     let ids: Vec<Uuid> = recipients.iter().map(|_| Uuid::now_v7()).collect();
     sqlx::query(
         "insert into notifications \
-            (id, user_id, kind, project_id, thread_id, comment_id, revision_number, actor_id, excerpt) \
-         select t.id, t.user_id, $3, $4, $5, $6, $7, $8, $9 from unnest($1::uuid[], $2::uuid[]) as t(id, user_id)",
+            (id, user_id, kind, project_id, thread_id, comment_id, revision_number, actor_id, actor_token_id, excerpt) \
+         select t.id, t.user_id, $3, $4, $5, $6, $7, $8, $9, $10 from unnest($1::uuid[], $2::uuid[]) as t(id, user_id)",
     )
     .bind(&ids)
     .bind(&recipients)
@@ -224,6 +231,7 @@ async fn notify(state: &AppState, mut recipients: Vec<Uuid>, row: Row) -> anyhow
     .bind(row.comment_id)
     .bind(row.revision_number)
     .bind(row.actor_id)
+    .bind(row.actor_token_id)
     .bind(&row.excerpt)
     .execute(&state.db)
     .await?;

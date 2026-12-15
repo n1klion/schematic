@@ -4,6 +4,7 @@ import { Link, revisionPath } from "../router";
 import { RevisionDiff } from "./DiffView";
 import { formatSummary } from "./revisions";
 import { relativeTime } from "./time";
+import { AuthorName } from "../ui/AuthorName";
 
 const PAGE = 30;
 
@@ -91,7 +92,7 @@ export function HistoryPanel({ projectId, refreshKey, active, compareWithDraft, 
               </span>
               <span className="rev-message">{r.message}</span>
               <span className="muted rev-meta">
-                {r.created_by?.name ?? "unknown"} · {relativeTime(r.created_at)}
+                <AuthorName person={r.created_by?.name} agent={r.agent} /> · {relativeTime(r.created_at)}
               </span>
             </Link>
             <button className="link muted" aria-expanded={expanded.has(r.number)} onClick={() => toggle(r.number)}>

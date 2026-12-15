@@ -11,7 +11,7 @@ use uuid::Uuid;
 use super::comments;
 use crate::AppState;
 use crate::access::{Role, project_access};
-use crate::auth::MaybeUser;
+use crate::auth::{MaybeUser, agent_json};
 use crate::error::ApiError;
 use crate::events::{Changed, Event, emit};
 use crate::extract::{J, P, ShareToken};
@@ -100,14 +100,22 @@ async fn touch_project(state: &AppState, project_id: Uuid) -> Result<(), ApiErro
     Ok(())
 }
 
-#[derive(sqlx::FromRow, serde::Serialize)]
+#[derive(sqlx::FromRow)]
 struct ListItem {
     id: Uuid,
     path: String,
     version: i64,
-    #[serde(with = "time::serde::rfc3339")]
     updated_at: OffsetDateTime,
     updated_by: Option<String>,
+    agent_id: Option<Uuid>,
+    agent_name: Option<String>,
+}
+
+impl ListItem {
+    fn to_json(&self) -> Value {
+        json!({ "id": self.id, "path": self.path, "version": self.version, "updated_at": rfc3339(self.updated_at),
+            "updated_by": self.updated_by, "agent": agent_json(self.agent_id, self.agent_name.clone()) })
+    }
 }
 
 async fn list(
@@ -115,16 +123,18 @@ async fn list(
     P(id): P<Uuid>,
     MaybeUser(user): MaybeUser,
     ShareToken(token): ShareToken,
-) -> Result<Json<Vec<ListItem>>, ApiError> {
+) -> Result<Json<Vec<Value>>, ApiError> {
     project_access(&state.db, id, user.as_ref(), token.as_deref()).await?;
-    let items = sqlx::query_as(
-        "select f.id, f.path, f.version, f.updated_at, u.name as updated_by \
-         from files f left join users u on u.id = f.updated_by where f.project_id = $1 order by f.path",
+    let items: Vec<ListItem> = sqlx::query_as(
+        "select f.id, f.path, f.version, f.updated_at, u.name as updated_by, \
+                f.updated_by_token_id as agent_id, k.name as agent_name \
+         from files f left join users u on u.id = f.updated_by \
+         left join api_tokens k on k.id = f.updated_by_token_id where f.project_id = $1 order by f.path",
     )
     .bind(id)
     .fetch_all(&state.db)
     .await?;
-    Ok(Json(items))
+    Ok(Json(items.iter().map(ListItem::to_json).collect()))
 }
 
 #[derive(Deserialize)]
@@ -147,7 +157,8 @@ async fn create(
     validate_text(&body.text)?;
     let file_id = Uuid::now_v7();
     let (version, updated_at): (i64, OffsetDateTime) = sqlx::query_as(
-        "insert into files (id, project_id, path, text, updated_by) values ($1, $2, $3, $4, $5) \
+        "insert into files (id, project_id, path, text, updated_by, updated_by_token_id) \
+         values ($1, $2, $3, $4, $5, $6) \
          returning version, updated_at",
     )
     .bind(file_id)
@@ -155,6 +166,7 @@ async fn create(
     .bind(&body.path)
     .bind(&body.text)
     .bind(user.as_ref().map(|u| u.id))
+    .bind(user.as_ref().and_then(|u| u.token_id()))
     .fetch_one(&state.db)
     .await
     .map_err(unique_path)?;
@@ -177,6 +189,8 @@ struct FileRow {
     version: i64,
     updated_at: OffsetDateTime,
     updated_by: Option<String>,
+    agent_id: Option<Uuid>,
+    agent_name: Option<String>,
 }
 
 async fn show(
@@ -187,8 +201,10 @@ async fn show(
 ) -> Result<Json<Value>, ApiError> {
     project_access(&state.db, id, user.as_ref(), token.as_deref()).await?;
     let f: FileRow = sqlx::query_as(
-        "select f.id, f.path, f.text, f.layout, f.version, f.updated_at, u.name as updated_by \
-         from files f left join users u on u.id = f.updated_by where f.id = $1 and f.project_id = $2",
+        "select f.id, f.path, f.text, f.layout, f.version, f.updated_at, u.name as updated_by, \
+                f.updated_by_token_id as agent_id, k.name as agent_name \
+         from files f left join users u on u.id = f.updated_by \
+         left join api_tokens k on k.id = f.updated_by_token_id where f.id = $1 and f.project_id = $2",
     )
     .bind(file_id)
     .bind(id)
@@ -197,7 +213,8 @@ async fn show(
     .ok_or_else(|| ApiError::not_found("file not found"))?;
     let diagnostics = diagnostics(f.text.clone()).await?;
     Ok(Json(json!({ "id": f.id, "path": f.path, "text": f.text, "layout": f.layout, "version": f.version,
-        "updated_at": rfc3339(f.updated_at), "updated_by": f.updated_by, "diagnostics": diagnostics })))
+        "updated_at": rfc3339(f.updated_at), "updated_by": f.updated_by, "agent": agent_json(f.agent_id, f.agent_name),
+        "diagnostics": diagnostics })))
 }
 
 #[derive(Deserialize)]
@@ -238,7 +255,7 @@ async fn save(
     };
     let updated: Option<(i64, OffsetDateTime)> = sqlx::query_as(
         "update files set text = coalesce($4, text), layout = coalesce($5, layout), version = version + 1, \
-                updated_at = now(), updated_by = $6 \
+                updated_at = now(), updated_by = $6, updated_by_token_id = $7 \
          where id = $1 and project_id = $2 and version = $3 returning version, updated_at",
     )
     .bind(file_id)
@@ -247,6 +264,7 @@ async fn save(
     .bind(&body.text)
     .bind(&body.layout)
     .bind(user.as_ref().map(|u| u.id))
+    .bind(user.as_ref().and_then(|u| u.token_id()))
     .fetch_optional(&mut *tx)
     .await?;
     let Some((version, updated_at)) = updated else {
@@ -292,13 +310,15 @@ async fn rename(
     validate_path(&body.path)?;
     let mut tx = state.db.begin().await?;
     let updated: Option<(OffsetDateTime,)> = sqlx::query_as(
-        "update files set path = $3, updated_at = now(), updated_by = $4 where id = $1 and project_id = $2 \
+        "update files set path = $3, updated_at = now(), updated_by = $4, updated_by_token_id = $5 \
+         where id = $1 and project_id = $2 \
          returning updated_at",
     )
     .bind(file_id)
     .bind(id)
     .bind(&body.path)
     .bind(user.as_ref().map(|u| u.id))
+    .bind(user.as_ref().and_then(|u| u.token_id()))
     .fetch_optional(&mut *tx)
     .await
     .map_err(unique_path)?;

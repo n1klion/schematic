@@ -1,6 +1,7 @@
 // Typed calls of the projects API (docs/api.md).
 
 import type { Diagnostic } from "../model";
+import type { AgentRef } from "./agent";
 import { api } from "./client";
 
 export type Role = "viewer" | "commenter" | "editor" | "owner";
@@ -40,6 +41,8 @@ export interface FileInfo {
   version: number;
   updated_at: string;
   updated_by: string;
+  /** Set when the last change was made with an API token. */
+  agent: AgentRef | null;
 }
 
 export interface FileFull extends FileInfo {
@@ -87,6 +90,8 @@ export interface Revision {
   number: number;
   message: string;
   created_by: { id: string; name: string } | null;
+  /** Set when it was published with an API token (`created_by` is then the token's user). */
+  agent: AgentRef | null;
   created_at: string;
   summary: RevisionSummary;
 }

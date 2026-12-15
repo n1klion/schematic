@@ -11,6 +11,7 @@ const base: Notification = {
   revision_number: null,
   anchor: { table: "shop.orders", column: "status" },
   actor: { id: "u1", name: "Bob" },
+  agent: null,
   excerpt: "Why nullable?",
   created_at: "2026-06-15T12:00:00Z",
   read_at: null,
@@ -42,6 +43,7 @@ describe("notificationVerb", () => {
   it("names a deleted actor", () => {
     expect(actorName(base)).toBe("Bob");
     expect(actorName({ ...base, actor: null })).toBe("Someone");
+    expect(actorName({ ...base, agent: { token_id: "t1", name: "Claude Code" } })).toBe("Claude Code (agent of Bob)");
   });
 });
 

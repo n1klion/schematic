@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { AuthorName } from "../ui/AuthorName";
 import {
   type Comment,
   type Thread,
@@ -222,7 +223,7 @@ function ThreadView({ thread, projectId, who, act, onDelete }: ThreadViewProps) 
         {thread.comments.map((c) => (
           <li key={c.id} className="comment">
             <div className="comment-meta">
-              <strong>{c.author?.name ?? "deleted user"}</strong>
+              <AuthorName person={c.author?.name} agent={c.agent} fallback="deleted user" />
               <span className="muted" title={c.created_at}>
                 {relativeTime(c.created_at)}
               </span>

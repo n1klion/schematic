@@ -109,7 +109,7 @@ async fn login(
             .fetch_optional(&state.db)
             .await?;
     let (user, hash) = match row {
-        Some((id, email, name, created_at, hash)) => (Some(User { id, email, name, created_at }), hash),
+        Some((id, email, name, created_at, hash)) => (Some(User { id, email, name, created_at, via: None }), hash),
         None => (None, None),
     };
     // Accounts without a password (OAuth only) and unknown emails get the same answer after the same work.
@@ -132,5 +132,10 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Result<imp
 }
 
 async fn me(CurrentUser(user): CurrentUser) -> Json<Value> {
-    user_response(&user)
+    // `token` is set when the request was authenticated with an API token.
+    let token = user.via.as_ref().map(|t| {
+        json!({ "id": t.id, "name": t.name, "scopes": t.scopes,
+        "project_ids": t.project_ids })
+    });
+    Json(json!({ "user": user, "token": token }))
 }

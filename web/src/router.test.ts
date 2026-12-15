@@ -6,6 +6,9 @@ describe("matchRoute", () => {
     expect(matchRoute("/")).toEqual({ name: "home" });
     expect(matchRoute("/examples")).toEqual({ name: "examples" });
     expect(matchRoute("/examples/")).toEqual({ name: "examples" });
+    expect(matchRoute("/settings/tokens")).toEqual({ name: "tokens" });
+    expect(matchRoute("/settings")).toEqual({ name: "notFound" });
+    expect(matchRoute("/settings/tokens/x")).toEqual({ name: "notFound" });
   });
 
   it("extracts project and file ids", () => {

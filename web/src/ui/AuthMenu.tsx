@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import * as auth from "../api/auth";
 import { ApiError } from "../api/client";
 import { NotificationBell } from "../notifications/NotificationBell";
+import { Link } from "../router";
 
 /** The signed-in user (null when anonymous or when the server is unreachable), with sign-in/out actions. */
 export function useAuth() {
@@ -45,6 +46,9 @@ export function AuthMenu({ user, onUser, onSignOut }: { user: auth.User | null; 
         <span className="user-name" title={user.email}>
           {user.name}
         </span>
+        <Link to="/settings/tokens" className="menu-link">
+          API tokens
+        </Link>
         <button onClick={onSignOut}>Sign out</button>
       </div>
     );

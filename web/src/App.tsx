@@ -8,6 +8,7 @@ import { ExamplesPage } from "./pages/ExamplesPage";
 import { HomePage } from "./pages/HomePage";
 import { NotFoundPage, SharePage } from "./pages/SharePage";
 import { ProjectPage } from "./pages/ProjectPage";
+import { TokensPage } from "./pages/TokensPage";
 
 export function App() {
   const route = useRoute();
@@ -23,6 +24,8 @@ export function App() {
       return <HomePage env={env} />;
     case "examples":
       return <ExamplesPage env={env} />;
+    case "tokens":
+      return <TokensPage env={env} />;
     case "project":
       return <ProjectPage projectId={route.projectId} fileId={route.fileId} revision={null} env={env} />;
     case "revision":

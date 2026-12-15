@@ -11,10 +11,10 @@ use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
 use crate::AppState;
-use crate::auth::CurrentUser;
+use crate::auth::{CurrentUser, SessionUser};
 use crate::error::ApiError;
 use crate::extract::{J, Q};
-use crate::notifications::{Item, select, unread_count, unread_message};
+use crate::notifications::{Item, select, unread_count, unread_count_in, unread_message};
 
 const DEFAULT_LIMIT: i64 = 30;
 const MAX_LIMIT: i64 = 100;
@@ -62,9 +62,11 @@ async fn list(
             }
         },
     };
+    let allowed = user.via.as_ref().and_then(|t| t.project_ids.as_deref());
     let rows: Vec<Item> = sqlx::query_as(&format!(
         "{} where n.user_id = $1 and (not $2 or n.read_at is null) \
          and ($3::timestamptz is null or (n.created_at, n.id) < ($3, $4)) \
+         and ($6::uuid[] is null or n.project_id = any($6)) \
          order by n.created_at desc, n.id desc limit $5",
         select()
     ))
@@ -73,13 +75,16 @@ async fn list(
     .bind(before_at)
     .bind(before_id)
     .bind(limit)
+    .bind(allowed)
     .fetch_all(&state.db)
     .await?;
     Ok(Json(rows.iter().map(Item::to_json).collect()))
 }
 
 async fn unread(State(state): State<AppState>, CurrentUser(user): CurrentUser) -> Result<Json<Value>, ApiError> {
-    Ok(Json(json!({ "count": unread_count(&state.db, user.id).await? })))
+    Ok(Json(json!({
+        "count": unread_count_in(&state.db, user.id, user.via.as_ref().and_then(|t| t.project_ids.as_deref())).await?
+    })))
 }
 
 #[derive(Deserialize)]
@@ -92,7 +97,7 @@ struct MarkRead {
 
 async fn mark_read(
     State(state): State<AppState>,
-    CurrentUser(user): CurrentUser,
+    SessionUser(user): SessionUser,
     J(body): J<MarkRead>,
 ) -> Result<StatusCode, ApiError> {
     match (&body.ids, body.all) {

@@ -16,7 +16,7 @@ use uuid::Uuid;
 use super::files::{diagnostics, rfc3339};
 use crate::AppState;
 use crate::access::{Role, project_access};
-use crate::auth::MaybeUser;
+use crate::auth::{MaybeUser, agent_json};
 use crate::error::ApiError;
 use crate::events::{Changed, Event, emit};
 use crate::extract::{J, P, Q, ShareToken};
@@ -74,7 +74,8 @@ pub(super) async fn status(db: &mut PgConnection, project_id: Uuid) -> Result<(O
 }
 
 /// Revisions with author and the path counts against the previous revision (all paths are "added" for the first).
-const SELECT_REVISIONS: &str = "select r.id, r.number, r.message, r.created_by, u.name as author_name, r.created_at, \
+const SELECT_REVISIONS: &str = "select r.id, r.number, r.message, r.created_by, u.name as author_name, \
+    r.created_by_token_id as agent_id, k.name as agent_name, r.created_at, \
     (select count(*) from revision_files c where c.revision_id = r.id \
        and not exists (select 1 from revision_files q where q.revision_id = p.id and q.path = c.path)) as added, \
     (select count(*) from revision_files q where q.revision_id = p.id \
@@ -82,6 +83,7 @@ const SELECT_REVISIONS: &str = "select r.id, r.number, r.message, r.created_by, 
     (select count(*) from revision_files c join revision_files q on q.path = c.path and q.revision_id = p.id \
        where c.revision_id = r.id and (c.text_hash <> q.text_hash or c.layout_hash <> q.layout_hash)) as changed \
     from revisions r left join users u on u.id = r.created_by \
+    left join api_tokens k on k.id = r.created_by_token_id \
     left join revisions p on p.project_id = r.project_id and p.number = r.number - 1";
 
 #[derive(sqlx::FromRow)]
@@ -91,6 +93,8 @@ struct RevisionRow {
     message: String,
     created_by: Option<Uuid>,
     author_name: Option<String>,
+    agent_id: Option<Uuid>,
+    agent_name: Option<String>,
     created_at: OffsetDateTime,
     added: i64,
     removed: i64,
@@ -104,7 +108,7 @@ impl RevisionRow {
             _ => Value::Null,
         };
         json!({ "number": self.number, "message": self.message, "created_by": author,
-            "created_at": rfc3339(self.created_at),
+            "agent": agent_json(self.agent_id, self.agent_name.clone()), "created_at": rfc3339(self.created_at),
             "summary": { "added": self.added, "removed": self.removed, "changed": self.changed } })
     }
 }
@@ -156,14 +160,18 @@ async fn publish(
     .await?;
     let revision_id = Uuid::now_v7();
     let number = latest.unwrap_or(0) + 1;
-    sqlx::query("insert into revisions (id, project_id, number, message, created_by) values ($1, $2, $3, $4, $5)")
-        .bind(revision_id)
-        .bind(id)
-        .bind(number)
-        .bind(message)
-        .bind(user.as_ref().map(|u| u.id))
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "insert into revisions (id, project_id, number, message, created_by, created_by_token_id) \
+         values ($1, $2, $3, $4, $5, $6)",
+    )
+    .bind(revision_id)
+    .bind(id)
+    .bind(number)
+    .bind(message)
+    .bind(user.as_ref().map(|u| u.id))
+    .bind(user.as_ref().and_then(|u| u.token_id()))
+    .execute(&mut *tx)
+    .await?;
     sqlx::query(concat!(
         "insert into revision_files (revision_id, path, text_hash, layout_hash) \
          select $2, path, ",
@@ -179,7 +187,13 @@ async fn publish(
     tx.commit().await?;
     emit(
         &state,
-        Event::RevisionPublished { project_id: id, revision_id, number, author_id: user.as_ref().map(|u| u.id) },
+        Event::RevisionPublished {
+            project_id: id,
+            revision_id,
+            number,
+            author_id: user.as_ref().map(|u| u.id),
+            token_id: user.as_ref().and_then(|u| u.token_id()),
+        },
     );
     let row = revision_row(&state.db, id, number).await?;
     Ok((StatusCode::CREATED, Json(row.to_json())))
@@ -452,13 +466,14 @@ async fn restore(
     access.require(Role::Editor)?;
     let revision = revision_id(&state.db, id, number).await?;
     let by = user.as_ref().map(|u| u.id);
+    let by_token = user.as_ref().and_then(|u| u.token_id());
 
     let mut tx = state.db.begin().await?;
     sqlx::query("select id from projects where id = $1 for update").bind(id).fetch_one(&mut *tx).await?;
     // Existing paths: only files whose text or layout differ are touched (and get a new version).
     sqlx::query(
         "update files f set text = t.content, layout = l.content, version = f.version + 1, updated_at = now(), \
-                updated_by = $3 \
+                updated_by = $3, updated_by_token_id = $4 \
          from revision_files r join blobs t on t.hash = r.text_hash join blobs l on l.hash = r.layout_hash \
          where r.revision_id = $2 and f.project_id = $1 and f.path = r.path \
            and (f.text <> t.content or f.layout <> l.content)",
@@ -466,6 +481,7 @@ async fn restore(
     .bind(id)
     .bind(revision)
     .bind(by)
+    .bind(by_token)
     .execute(&mut *tx)
     .await?;
     let missing: Vec<String> = sqlx::query_scalar(
@@ -478,8 +494,8 @@ async fn restore(
     .await?;
     for path in missing {
         sqlx::query(
-            "insert into files (id, project_id, path, text, layout, updated_by) \
-             select $1, $2, r.path, t.content, l.content, $5 from revision_files r \
+            "insert into files (id, project_id, path, text, layout, updated_by, updated_by_token_id) \
+             select $1, $2, r.path, t.content, l.content, $5, $6 from revision_files r \
              join blobs t on t.hash = r.text_hash join blobs l on l.hash = r.layout_hash \
              where r.revision_id = $3 and r.path = $4",
         )
@@ -488,6 +504,7 @@ async fn restore(
         .bind(revision)
         .bind(path)
         .bind(by)
+        .bind(by_token)
         .execute(&mut *tx)
         .await?;
     }
@@ -500,9 +517,11 @@ async fn restore(
     .execute(&mut *tx)
     .await?;
     sqlx::query("update projects set updated_at = now() where id = $1").bind(id).execute(&mut *tx).await?;
-    let files: Vec<(Uuid, String, i64, OffsetDateTime, Option<String>)> = sqlx::query_as(
-        "select f.id, f.path, f.version, f.updated_at, u.name from files f left join users u on u.id = f.updated_by \
-         where f.project_id = $1 order by f.path",
+    type FileRow = (Uuid, String, i64, OffsetDateTime, Option<String>, Option<Uuid>, Option<String>);
+    let files: Vec<FileRow> = sqlx::query_as(
+        "select f.id, f.path, f.version, f.updated_at, u.name, f.updated_by_token_id, k.name \
+         from files f left join users u on u.id = f.updated_by \
+         left join api_tokens k on k.id = f.updated_by_token_id where f.project_id = $1 order by f.path",
     )
     .bind(id)
     .fetch_all(&mut *tx)
@@ -513,9 +532,9 @@ async fn restore(
     Ok(Json(
         files
             .into_iter()
-            .map(|(id, path, version, updated_at, updated_by)| {
+            .map(|(id, path, version, updated_at, updated_by, agent_id, agent_name)| {
                 json!({ "id": id, "path": path, "version": version, "updated_at": rfc3339(updated_at),
-                    "updated_by": updated_by })
+                    "updated_by": updated_by, "agent": agent_json(agent_id, agent_name) })
             })
             .collect(),
     ))

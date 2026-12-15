@@ -1,5 +1,6 @@
 // Typed calls of the comments API (docs/api.md, "Comments").
 
+import type { AgentRef } from "./agent";
 import { api } from "./client";
 
 /** Whether the anchor of a thread still exists in the file's current draft. */
@@ -15,6 +16,8 @@ export interface Comment {
   id: string;
   /** Null once the user is deleted. */
   author: UserRef | null;
+  /** Set when the comment was written with an API token. */
+  agent: AgentRef | null;
   /** Null for a deleted comment. */
   body: string | null;
   created_at: string;

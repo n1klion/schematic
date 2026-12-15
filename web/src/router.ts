@@ -6,6 +6,7 @@ import type { AnchorHTMLAttributes, MouseEvent } from "react";
 export type Route =
   | { name: "home" }
   | { name: "examples" }
+  | { name: "tokens" }
   | { name: "project"; projectId: string; fileId: string | null }
   | { name: "revision"; projectId: string; number: number; path: string | null }
   | { name: "share"; token: string }
@@ -25,6 +26,7 @@ export function matchRoute(pathname: string): Route {
   const [a, b, c, d] = seg;
   if (seg.length === 0) return { name: "home" };
   if (a === "examples" && seg.length === 1) return { name: "examples" };
+  if (a === "settings" && b === "tokens" && seg.length === 2) return { name: "tokens" };
   if (a === "s" && b && seg.length === 2) return { name: "share", token: b };
   if (a === "p" && b) {
     if (seg.length === 2) return { name: "project", projectId: b, fileId: null };

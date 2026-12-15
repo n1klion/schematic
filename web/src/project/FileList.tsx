@@ -1,3 +1,4 @@
+import { authorLabel } from "../api/agent";
 import type { FileInfo } from "../api/projects";
 import { Link } from "../router";
 
@@ -31,7 +32,7 @@ export function FileList({ projectId, files, activeId, canEdit, onNew, onRename,
         <ul className="plain">
           {files.map((f) => (
             <li key={f.id} className={`file${f.id === activeId ? " active" : ""}`}>
-              <Link to={`/p/${projectId}/f/${f.id}`} className="ellipsis" title={f.path}>
+              <Link to={`/p/${projectId}/f/${f.id}`} className="ellipsis" title={f.agent ? `${f.path} (updated by ${authorLabel(f.updated_by, f.agent)})` : f.path}>
                 {f.path}
               </Link>
               {canEdit && (

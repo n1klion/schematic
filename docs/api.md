@@ -3,11 +3,15 @@
 JSON over HTTP under `/api`. The machine-readable OpenAPI 3.1 description is served at `GET /api/openapi.json` (source:
 `crates/server/openapi.json`) and a browsable page at `GET /api/docs`; this file is the guide.
 
-- **Auth**: a cookie session (`schematic_session`, `HttpOnly`), set by `signup` and `login`. Programmatic clients keep
-  the cookie jar. Mutating requests with an `Origin` header must match the `Host`.
+- **Auth**: for agents and scripts a personal **API token**: `Authorization: Bearer sch_...` (see
+  [API tokens](#api-tokens)). The web app uses a cookie session (`schematic_session`, `HttpOnly`), set by `signup` and
+  `login`. Mutating cookie requests with an `Origin` header must match the `Host`; requests with a bearer token skip
+  that check (a browser never adds `Authorization` on its own).
 - **Share links**: send `X-Share-Token: <token>` on any project call to get the link's role. Anonymous callers get at
   most `viewer`, whatever the link's role. A signed-in caller gets the higher of their membership and the link role.
 - **Roles**: `viewer < commenter < editor < owner`.
+- **Agents**: every response that shows an author also has `agent: {token_id, name} | null`, set when the change was
+  made with an API token (the author is then the token's user). It keeps the name after the token is revoked.
 - **Timestamps**: RFC 3339. **IDs**: UUIDs; a malformed id in a path is a 404.
 - **Errors**: status code plus a body
 
@@ -18,7 +22,7 @@ JSON over HTTP under `/api`. The machine-readable OpenAPI 3.1 description is ser
 | Status | `code`         | Meaning                                                              |
 | ------ | -------------- | -------------------------------------------------------------------- |
 | 400    | `bad_request`  | invalid body or value                                                |
-| 401    | `unauthorized` | sign in required, or wrong email/password                            |
+| 401    | `unauthorized` | sign in required, wrong email/password, or an invalid, expired or revoked token |
 | 403    | `forbidden`    | you can see the project but your role is too low                     |
 | 404    | `not_found`    | missing, deleted, or no access (existence is never revealed)         |
 | 409    | `conflict`     | duplicate path/member, last owner, or stale `base_version`           |
@@ -33,17 +37,52 @@ A stale `base_version` adds `"current_version": N` to the error object.
 | `POST /api/auth/signup`  | `{email, name, password}`     | 201 `{user}` + cookie (400 invalid, 403 if disabled, 409 email taken) |
 | `POST /api/auth/login`   | `{email, password}`           | 200 `{user}` + cookie (401 wrong email or password) |
 | `POST /api/auth/logout`  |                               | 204, clears the cookie                  |
-| `GET /api/auth/me`       |                               | 200 `{user}` or 401                     |
+| `GET /api/auth/me`       |                               | 200 `{user, token}` or 401; `token` is `{id, name, scopes, project_ids}` for a bearer token, else `null` |
 
 `user` is `{id, email, name, created_at}`. Also `GET /api/health` (`{status, db}`, 503 when the database is down),
 `GET /api/version` (`{server, core}`), `GET /api/openapi.json` and `GET /api/docs`.
+
+## API tokens
+
+A token is a personal credential for an agent or script. Create it in the web app (user menu, "API tokens") or with
+`POST /api/tokens`, and send it on every request:
+
+```sh
+curl -H "Authorization: Bearer sch_..." https://schematic.example/api/projects
+```
+
+| Method and path             | Body / result                                                                          |
+| --------------------------- | -------------------------------------------------------------------------------------- |
+| `GET /api/tokens`           | `[{id, name, prefix, scopes, projects, created_at, last_used_at, expires_at, revoked}]` (never the secret; includes revoked ones) |
+| `POST /api/tokens`          | `{name, scopes?, project_ids?, expires_in_days?}` -> 201 the same object plus `token` |
+| `DELETE /api/tokens/{id}`   | revokes (idempotent), 204; the token stops working at once, the row stays              |
+
+These three need a cookie session: with a token they are a 403, so a token cannot create or revoke tokens.
+
+- **Format**: `sch_` plus 43 base64url characters (32 random bytes). Only the SHA-256 is stored, the secret is
+  returned once by `POST` and cannot be shown again. `prefix` is its first 8 characters after `sch_`, to recognise it.
+- **Body**: `name` 1 to 100 characters (for example `Claude Code`); `scopes` a subset of `read`, `comment`, `write`
+  (`read` is always included); `project_ids` 1 to 100 projects you are a member of, omit for all your projects;
+  `expires_in_days` 1 to 3650, omit for no expiry. At most 50 active (not revoked, not expired) tokens per user (409).
+  `projects` in the answer is `[{id, name}]` or `null` for all.
+- **Scopes**: a token acts as you, but never above what its scopes allow. The effective role in a project is the
+  lower of your own role there and the scope cap: `read` gives `viewer`, `comment` gives `commenter`, `write` gives
+  `editor` and also includes `comment`. A token is never an `owner`, whatever you are.
+- **Project limit**: with `project_ids` the token sees only those projects: any other project is a 404 and
+  `GET /api/projects` and the notification list only contain the allowed ones.
+- **What tokens cannot do** (403): create or revoke tokens, create projects, delete projects (owner), manage members
+  and share links, accept a share link (`/join`), mark notifications read, and open `/api/ws`.
+- **Invalid tokens** are a 401, never anonymous access: unknown, malformed, expired and revoked tokens, even when a
+  valid cookie or `X-Share-Token` is sent alongside. With a valid bearer token a cookie is ignored, and so is
+  `X-Share-Token`: the token's own access decides.
+- `last_used_at` is updated at most once a minute.
 
 ## Projects
 
 | Method and path               | Role     | Body / result                                                            |
 | ----------------------------- | -------- | ------------------------------------------------------------------------ |
-| `GET /api/projects`           | signed in | projects you are a member of, newest `updated_at` first                 |
-| `POST /api/projects`          | signed in | `{name, description?}` -> 201 project (without counts); you become owner; creates `schema.schm`  |
+| `GET /api/projects`           | signed in | projects you are a member of, newest `updated_at` first (a token: only its projects, `role` capped by its scopes) |
+| `POST /api/projects`          | session  | `{name, description?}` -> 201 project (without counts); you become owner; creates `schema.schm`  |
 | `GET /api/projects/{id}`      | viewer   | project with your effective `role` (works with a share token)            |
 | `PATCH /api/projects/{id}`    | editor   | `{name?, description?}` -> project                                       |
 | `DELETE /api/projects/{id}`   | owner    | soft delete, 204                                                         |
@@ -70,7 +109,7 @@ project. Text is limited to 16 MiB.
 
 | Method and path                           | Role   | Body / result                                              |
 | ----------------------------------------- | ------ | ---------------------------------------------------------- |
-| `GET /api/projects/{id}/files`            | viewer | `[{id, path, version, updated_at, updated_by}]` (no text)  |
+| `GET /api/projects/{id}/files`            | viewer | `[{id, path, version, updated_at, updated_by, agent}]` (no text)  |
 | `POST /api/projects/{id}/files`           | editor | `{path, text?}` -> 201 `{id, path, version, updated_at, diagnostics}` |
 | `GET /api/projects/{id}/files/{file_id}`  | viewer | full file with `diagnostics`                               |
 | `PUT /api/projects/{id}/files/{file_id}`  | editor | `{text?, layout?, base_version}` -> `{version, updated_at, diagnostics}` |
@@ -108,7 +147,7 @@ Contents are stored once per SHA-256, so unchanged files cost nothing on the nex
 | `GET /api/projects/{id}/revisions/{number}/diff?against=`| viewer | per-path changes, see below                           |
 | `POST /api/projects/{id}/revisions/{number}/restore`     | editor | replaces the draft files, creates no revision -> `[file]` |
 
-A revision is `{number, message, created_by: {id, name} | null, created_at, summary: {added, removed, changed}}`;
+A revision is `{number, message, created_by: {id, name} | null, agent, created_at, summary: {added, removed, changed}}`;
 `summary` counts paths against the previous revision (all paths are added in revision 1). Publishing is serialized
 per project; when the draft equals the latest revision it is a 409 `nothing to publish`.
 
@@ -186,6 +225,9 @@ A project always keeps at least one owner: removing or downgrading the last one 
 | `GET /api/share/{token}`                       | none   | `{project: {id, name}, role}`; 404 if revoked/expired/unknown |
 | `POST /api/share/{token}/join`                 | signed in | adds you as a member with the link's role, or upgrades you (never downgrades) -> `{project_id, role}` |
 
+Members and share links are managed with a session: API tokens get 403 on the write endpoints (and on the share-link
+list), they may only list members.
+
 The token is shown once, in the `POST` answer; `url_path` is `/s/<token>`, the page the web app opens. The web app then
 sends the token in `X-Share-Token` on every API call.
 
@@ -209,25 +251,25 @@ Notifications of projects you are no longer a member of (or deleted ones) are hi
 | `GET /api/notifications/unread_count`                    | `{count}` |
 | `POST /api/notifications/read`                           | `{ids: [...]}` (at most 500) or `{all: true}`, optionally with `{project_id}` to limit it to one project -> 204 |
 
-All need a session. An item:
+The list and the counter work with a token (limited to its projects); marking as read needs a session. An item:
 
 ```json
 { "id": "...", "kind": "reply", "project": { "id": "...", "name": "Shop" },
   "thread_id": "...", "comment_id": "...", "revision_number": null,
   "anchor": { "table": "shop.orders", "column": "status" },
-  "actor": { "id": "...", "name": "bob" }, "excerpt": "First 140 characters of the comment...",
+  "actor": { "id": "...", "name": "bob" }, "agent": null, "excerpt": "First 140 characters of the comment...",
   "created_at": "...", "read_at": null }
 ```
 
 `thread_id`, `comment_id` and `anchor` are `null` for `revision_published`, `revision_number` is `null` for the comment
 kinds. `anchor` is not stored: it is the thread's current anchor (it follows renames; `column` is `null` for a table).
 `excerpt` is the comment text (for `thread_resolved`: the thread's first comment) or the revision message, on one line,
-shortened to 140 characters. `actor` is `null` once the user is deleted.
+shortened to 140 characters. `actor` is `null` once the user is deleted. `agent` is set when the actor used an API token.
 
 ### WebSocket
 
 `GET /api/ws` upgrades to a WebSocket that pushes changes to a signed-in browser tab. Anonymous share-link visitors
-cannot connect (they poll the REST API).
+and API tokens (403) cannot connect (they poll the REST API).
 
 - **Security**: the handshake needs the session cookie (401 without) and an `Origin` header that matches the `Host`
   or the first `X-Forwarded-Host`; a foreign or missing `Origin` is a 403. The server ignores everything the client

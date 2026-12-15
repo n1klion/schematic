@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::AppState;
 use crate::access::{Role, project_access};
-use crate::auth::{CurrentUser, MaybeUser};
+use crate::auth::{MaybeUser, SessionUser};
 use crate::error::ApiError;
 use crate::extract::{J, P, ShareToken};
 
@@ -57,7 +57,7 @@ struct Add {
 async fn add(
     State(state): State<AppState>,
     P(id): P<Uuid>,
-    CurrentUser(user): CurrentUser,
+    SessionUser(user): SessionUser,
     ShareToken(token): ShareToken,
     J(body): J<Add>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
@@ -108,7 +108,7 @@ struct Change {
 async fn change(
     State(state): State<AppState>,
     P((id, user_id)): P<(Uuid, Uuid)>,
-    CurrentUser(user): CurrentUser,
+    SessionUser(user): SessionUser,
     ShareToken(token): ShareToken,
     J(body): J<Change>,
 ) -> Result<Json<Value>, ApiError> {
@@ -148,7 +148,7 @@ async fn member_json(db: &PgPool, project_id: Uuid, user_id: Uuid) -> Result<Jso
 async fn remove(
     State(state): State<AppState>,
     P((id, user_id)): P<(Uuid, Uuid)>,
-    CurrentUser(user): CurrentUser,
+    SessionUser(user): SessionUser,
     ShareToken(token): ShareToken,
 ) -> Result<StatusCode, ApiError> {
     let access = project_access(&state.db, id, Some(&user), token.as_deref()).await?;

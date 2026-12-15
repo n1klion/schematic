@@ -9,13 +9,21 @@ use uuid::Uuid;
 
 use crate::AppState;
 use crate::access::{Role, project_access};
-use crate::auth::{self, CurrentUser, MaybeUser, token_hash};
+use crate::auth::{self, MaybeUser, SessionUser, token_hash};
 use crate::error::ApiError;
 use crate::extract::{J, P, ShareToken};
 
 /// Routes under `/projects/{id}/share-links`.
 pub fn link_routes() -> Router<AppState> {
     Router::new().route("/", get(list).post(create)).route("/{link_id}", delete(revoke))
+}
+
+/// Share links are managed by people: API tokens get 403.
+fn no_token(user: Option<&crate::auth::User>) -> Result<(), ApiError> {
+    if user.is_some_and(|u| u.via.is_some()) {
+        return Err(ApiError::Forbidden("this needs a signed-in session; API tokens cannot do it".into()));
+    }
+    Ok(())
 }
 
 /// Routes under `/share`.
@@ -41,6 +49,7 @@ async fn list(
     MaybeUser(user): MaybeUser,
     ShareToken(token): ShareToken,
 ) -> Result<Json<Vec<LinkItem>>, ApiError> {
+    no_token(user.as_ref())?;
     project_access(&state.db, id, user.as_ref(), token.as_deref()).await?.require(Role::Editor)?;
     let items = sqlx::query_as(
         "select l.id, l.role, u.name as created_by, l.created_at, l.expires_at, l.revoked_at is not null as revoked \
@@ -66,6 +75,7 @@ async fn create(
     ShareToken(token): ShareToken,
     J(body): J<Create>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
+    no_token(user.as_ref())?;
     project_access(&state.db, id, user.as_ref(), token.as_deref()).await?.require(Role::Editor)?;
     if body.role == Role::Owner {
         return Err(ApiError::BadRequest("a share link cannot give the owner role".into()));
@@ -97,6 +107,7 @@ async fn revoke(
     MaybeUser(user): MaybeUser,
     ShareToken(token): ShareToken,
 ) -> Result<StatusCode, ApiError> {
+    no_token(user.as_ref())?;
     project_access(&state.db, id, user.as_ref(), token.as_deref()).await?.require(Role::Editor)?;
     let done = sqlx::query(
         "update share_links set revoked_at = coalesce(revoked_at, now()) where id = $1 and project_id = $2",
@@ -130,6 +141,8 @@ async fn info(
     MaybeUser(user): MaybeUser,
 ) -> Result<Json<Value>, ApiError> {
     let (project_id, _) = resolve(&state, &token).await?;
+    // A token request is not a person following a link: it gets the same answer as an anonymous visitor.
+    let user = user.filter(|u| u.via.is_none());
     let access = project_access(&state.db, project_id, user.as_ref(), Some(&token)).await?;
     Ok(Json(json!({ "project": { "id": access.project.id, "name": access.project.name }, "role": access.role })))
 }
@@ -137,7 +150,7 @@ async fn info(
 async fn join(
     State(state): State<AppState>,
     P(token): P<String>,
-    CurrentUser(user): CurrentUser,
+    SessionUser(user): SessionUser,
 ) -> Result<Json<Value>, ApiError> {
     let (project_id, link_role) = resolve(&state, &token).await?;
     let role: Role = sqlx::query_scalar(

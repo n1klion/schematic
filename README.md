@@ -94,20 +94,27 @@ With the server running, `scripts/dev-seed.sh` creates local development users (
 
 Everything the web app does is available over REST. The OpenAPI 3.1 description is at `GET /api/openapi.json`
 (also `crates/server/openapi.json`), a browsable page at `GET /api/docs`, and the guide in
-[docs/api.md](docs/api.md). Authenticate with the session cookie from `POST /api/auth/login` (keep a cookie jar),
-or, for read-only access to one project, send a share link's token in the `X-Share-Token` header. Dedicated API
-tokens for agents come with the milestone "4 Agents".
+[docs/api.md](docs/api.md).
+
+Agents authenticate with a personal API token: create one in the web app under **Settings -> API tokens** (user menu),
+choose its scopes (`read`, `comment`, `write`) and, if you like, the projects it may touch, then send it as
+`Authorization: Bearer sch_...`. The secret is shown once. A token acts as you, capped by its scopes (never owner),
+and what it changes (revisions, comments, saved files) shows up in the history as "Claude Code (agent of You)".
 
 ```sh
 H=http://127.0.0.1:8080
-curl -sc jar -H 'Content-Type: application/json' -d '{"email":"dev@schematic.test","password":"schematic-dev"}' $H/api/auth/login
-curl -sb jar $H/api/projects                                   # pick a project id
-curl -sb jar $H/api/projects/$P/files                          # pick a file id
-curl -sb jar $H/api/projects/$P/files/$F                       # text, version, diagnostics
-curl -sb jar -X PUT -H 'Content-Type: application/json' $H/api/projects/$P/files/$F \
+export SCHEMATIC_TOKEN=sch_...                                  # from Settings -> API tokens
+A="Authorization: Bearer $SCHEMATIC_TOKEN"
+curl -s -H "$A" $H/api/projects                                  # pick a project id
+curl -s -H "$A" $H/api/projects/$P/files                         # pick a file id
+curl -s -H "$A" $H/api/projects/$P/files/$F                      # text, version, diagnostics
+curl -s -H "$A" -X PUT -H 'Content-Type: application/json' $H/api/projects/$P/files/$F \
   -d '{"text":"postgres main { table t { id bigserial [pk] } }","base_version":1}'   # 409 + current_version if stale
-curl -sb jar -X POST -H 'Content-Type: application/json' $H/api/projects/$P/revisions -d '{"message":"Add t"}'
+curl -s -H "$A" -X POST -H 'Content-Type: application/json' $H/api/projects/$P/revisions -d '{"message":"Add t"}'
 ```
+
+Cookie sessions (`POST /api/auth/login`, keep a cookie jar) and, for read-only access to one project, a share link's
+token in the `X-Share-Token` header work too.
 
 ## License
 

@@ -20,7 +20,7 @@ use uuid::Uuid;
 use super::files::rfc3339;
 use crate::AppState;
 use crate::access::{Access, Role, project_access};
-use crate::auth::{MaybeUser, User};
+use crate::auth::{MaybeUser, User, agent_json};
 use crate::error::ApiError;
 use crate::events::{Changed, Event, emit};
 use crate::extract::{J, P, Q, ShareToken};
@@ -190,6 +190,8 @@ struct CommentRow {
     thread_id: Uuid,
     author_id: Option<Uuid>,
     author_name: Option<String>,
+    agent_id: Option<Uuid>,
+    agent_name: Option<String>,
     body: String,
     created_at: OffsetDateTime,
     edited_at: Option<OffsetDateTime>,
@@ -208,6 +210,7 @@ fn comment_json(c: &CommentRow) -> Value {
     json!({
         "id": c.id,
         "author": user_ref(c.author_id, c.author_name.clone()),
+        "agent": agent_json(c.agent_id, c.agent_name.clone()),
         "body": if deleted { None } else { Some(&c.body) },
         "created_at": rfc3339(c.created_at),
         "edited_at": c.edited_at.map(rfc3339),
@@ -215,8 +218,9 @@ fn comment_json(c: &CommentRow) -> Value {
     })
 }
 
-const SELECT_COMMENT: &str = "select c.id, c.thread_id, c.author_id, u.name as author_name, c.body, c.created_at, \
-    c.edited_at, c.deleted_at from comments c left join users u on u.id = c.author_id";
+const SELECT_COMMENT: &str = "select c.id, c.thread_id, c.author_id, u.name as author_name, \
+    c.author_token_id as agent_id, k.name as agent_name, c.body, c.created_at, c.edited_at, c.deleted_at \
+    from comments c left join users u on u.id = c.author_id left join api_tokens k on k.id = c.author_token_id";
 
 #[derive(Clone, Copy, PartialEq)]
 enum Status {
@@ -452,15 +456,19 @@ async fn create(
     .bind(user.id)
     .execute(&mut *tx)
     .await?;
-    sqlx::query("insert into comments (id, thread_id, author_id, body) values ($1, $2, $3, $4)")
+    sqlx::query("insert into comments (id, thread_id, author_id, author_token_id, body) values ($1, $2, $3, $4, $5)")
         .bind(comment_id)
         .bind(thread_id)
         .bind(user.id)
+        .bind(user.token_id())
         .bind(&text)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    emit(&state, Event::ThreadCreated { project_id: id, thread_id, comment_id, author_id: user.id });
+    emit(
+        &state,
+        Event::ThreadCreated { project_id: id, thread_id, comment_id, author_id: user.id, token_id: user.token_id() },
+    );
     Ok((StatusCode::CREATED, Json(one_thread(&state.db, id, thread_id).await?)))
 }
 
@@ -492,20 +500,26 @@ async fn reply(
     thread_exists(&state.db, id, thread_id).await?;
     let comment_id = Uuid::now_v7();
     // A reply to a resolved thread leaves it resolved.
-    let inserted = sqlx::query("insert into comments (id, thread_id, author_id, body) values ($1, $2, $3, $4)")
-        .bind(comment_id)
-        .bind(thread_id)
-        .bind(user.id)
-        .bind(text)
-        .execute(&state.db)
-        .await;
+    let inserted = sqlx::query(
+        "insert into comments (id, thread_id, author_id, author_token_id, body) values ($1, $2, $3, $4, $5)",
+    )
+    .bind(comment_id)
+    .bind(thread_id)
+    .bind(user.id)
+    .bind(user.token_id())
+    .bind(text)
+    .execute(&state.db)
+    .await;
     match inserted {
         Err(sqlx::Error::Database(d)) if d.is_foreign_key_violation() => {
             return Err(ApiError::not_found("thread not found"));
         }
         other => other?,
     };
-    emit(&state, Event::CommentReplied { project_id: id, thread_id, comment_id, author_id: user.id });
+    emit(
+        &state,
+        Event::CommentReplied { project_id: id, thread_id, comment_id, author_id: user.id, token_id: user.token_id() },
+    );
     let row: CommentRow =
         sqlx::query_as(&format!("{SELECT_COMMENT} where c.id = $1")).bind(comment_id).fetch_one(&state.db).await?;
     Ok((StatusCode::CREATED, Json(comment_json(&row))))
@@ -549,9 +563,10 @@ async fn edit(
     if comment.author_id != Some(user.id) {
         return Err(ApiError::Forbidden("only the author can edit a comment".into()));
     }
-    sqlx::query("update comments set body = $2, edited_at = now() where id = $1")
+    sqlx::query("update comments set body = $2, edited_at = now(), author_token_id = $3 where id = $1")
         .bind(comment_id)
         .bind(text)
+        .bind(user.token_id())
         .execute(&mut *tx)
         .await?;
     let row: CommentRow =
@@ -623,7 +638,7 @@ async fn set_resolved(
     .rows_affected();
     if changed == 1 {
         let event = if resolve {
-            Event::ThreadResolved { project_id: id, thread_id, resolved_by: user.id }
+            Event::ThreadResolved { project_id: id, thread_id, resolved_by: user.id, token_id: user.token_id() }
         } else {
             Event::ProjectChanged { project_id: id, what: Changed::Comments }
         };

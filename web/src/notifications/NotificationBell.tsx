@@ -128,7 +128,7 @@ export function NotificationBell() {
                 <span className="bell-dot" aria-label={n.read_at === null ? "Unread" : undefined} />
                 <span className="bell-body">
                   <span className="bell-line">
-                    <strong>{actorName(n)}</strong> {notificationVerb(n)}
+                    <strong>{actorName(n)}</strong>{n.agent && <span className="badge agent">agent</span>} {notificationVerb(n)}
                   </span>
                   {notificationDetail(n) && <span className="bell-excerpt">{notificationDetail(n)}</span>}
                   <span className="bell-meta muted">

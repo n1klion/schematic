@@ -9,7 +9,8 @@ use uuid::Uuid;
 
 use crate::AppState;
 use crate::access::{Role, project_access};
-use crate::auth::{CurrentUser, MaybeUser};
+use crate::auth::CurrentUser;
+use crate::auth::{MaybeUser, SessionUser};
 use crate::error::ApiError;
 use crate::extract::{J, P, ShareToken};
 
@@ -51,16 +52,22 @@ struct ListItem {
 }
 
 async fn list(State(state): State<AppState>, CurrentUser(user): CurrentUser) -> Result<Json<Vec<ListItem>>, ApiError> {
-    let items = sqlx::query_as(
+    let allowed: Option<&[Uuid]> = user.via.as_ref().and_then(|t| t.project_ids.as_deref());
+    let mut items: Vec<ListItem> = sqlx::query_as(
         "select p.id, p.name, p.description, m.role, p.created_at, p.updated_at, \
                 (select count(*) from project_members where project_id = p.id) as member_count, \
                 (select count(*) from files where project_id = p.id) as file_count \
          from projects p join project_members m on m.project_id = p.id and m.user_id = $1 \
-         where p.deleted_at is null order by p.updated_at desc, p.id desc",
+         where p.deleted_at is null and ($2::uuid[] is null or p.id = any($2)) \
+         order by p.updated_at desc, p.id desc",
     )
     .bind(user.id)
+    .bind(allowed)
     .fetch_all(&state.db)
     .await?;
+    if let Some(token) = &user.via {
+        items.iter_mut().for_each(|i| i.role = i.role.min(token.cap()));
+    }
     Ok(Json(items))
 }
 
@@ -71,9 +78,10 @@ struct Create {
     description: String,
 }
 
+/// Creating a project is for signed-in sessions only: a token cannot own what it creates.
 async fn create(
     State(state): State<AppState>,
-    CurrentUser(user): CurrentUser,
+    SessionUser(user): SessionUser,
     J(body): J<Create>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let name = clean_name(&body.name)?;

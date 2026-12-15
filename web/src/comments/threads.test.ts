@@ -6,6 +6,7 @@ const user = (id: string) => ({ id, name: id });
 const comment = (id: string, body: string | null, author = "u1", deleted = false): Comment => ({
   id,
   author: user(author),
+  agent: null,
   body,
   created_at: "2026-01-01T00:00:00Z",
   edited_at: null,

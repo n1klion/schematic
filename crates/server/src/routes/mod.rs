@@ -8,6 +8,7 @@ mod openapi;
 mod projects;
 mod revisions;
 mod share;
+mod tokens;
 mod ws;
 
 use axum::routing::get;
@@ -32,6 +33,7 @@ pub fn api() -> Router<AppState> {
         .nest("/projects/{id}/share-links", share::link_routes())
         .nest("/share", share::routes())
         .nest("/notifications", notifications::routes())
+        .nest("/tokens", tokens::routes())
         .merge(ws::routes())
         .fallback(not_found)
         .layer(middleware::from_fn(crate::auth::same_origin_only))
@@ -91,6 +93,9 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/notifications"),
     ("get", "/api/notifications/unread_count"),
     ("post", "/api/notifications/read"),
+    ("get", "/api/tokens"),
+    ("post", "/api/tokens"),
+    ("delete", "/api/tokens/{id}"),
     ("get", "/api/ws"),
 ];
 

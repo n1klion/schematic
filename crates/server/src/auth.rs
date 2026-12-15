@@ -21,6 +21,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::AppState;
+use crate::access::Role;
 use crate::error::ApiError;
 
 pub const COOKIE_NAME: &str = "schematic_session";
@@ -35,6 +36,53 @@ pub struct User {
     pub name: String,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
+    /// The API token this request was authenticated with; `None` for cookie sessions.
+    #[serde(skip)]
+    #[sqlx(skip)]
+    pub via: Option<TokenInfo>,
+}
+
+impl User {
+    /// The id of the API token behind this request, for attribution.
+    pub fn token_id(&self) -> Option<Uuid> {
+        self.via.as_ref().map(|t| t.id)
+    }
+}
+
+/// Prefix of every API token.
+pub const TOKEN_PREFIX: &str = "sch_";
+
+/// An API token as seen by a request it authenticated.
+#[derive(Clone, Debug)]
+pub struct TokenInfo {
+    pub id: Uuid,
+    pub name: String,
+    pub scopes: Vec<String>,
+    pub project_ids: Option<Vec<Uuid>>,
+}
+
+impl TokenInfo {
+    /// The highest role the token can act with: `read` gives viewer, `comment` commenter, `write` editor (and
+    /// implies `comment`). Never owner.
+    pub fn cap(&self) -> Role {
+        let has = |s: &str| self.scopes.iter().any(|x| x == s);
+        if has("write") {
+            Role::Editor
+        } else if has("comment") {
+            Role::Commenter
+        } else {
+            Role::Viewer
+        }
+    }
+
+    pub fn allows_project(&self, project_id: Uuid) -> bool {
+        self.project_ids.as_ref().is_none_or(|ids| ids.contains(&project_id))
+    }
+}
+
+/// A fresh API token: `sch_` followed by 32 random bytes in base64url (43 characters).
+pub fn new_api_token() -> String {
+    format!("{TOKEN_PREFIX}{}", new_token())
 }
 
 // ---- passwords ----
@@ -133,7 +181,7 @@ pub fn session_token(headers: &HeaderMap) -> Option<String> {
 }
 
 #[derive(sqlx::FromRow)]
-struct SessionUser {
+struct SessionRow {
     #[sqlx(flatten)]
     user: User,
     stale: bool,
@@ -142,7 +190,7 @@ struct SessionUser {
 /// Finds the user of a live session and slides its expiry when it has not been touched for an hour.
 async fn user_of_session(db: &PgPool, token: &str) -> Result<Option<User>, ApiError> {
     let hash = token_hash(token);
-    let found: Option<SessionUser> = sqlx::query_as(
+    let found: Option<SessionRow> = sqlx::query_as(
         "select u.id, u.email::text as email, u.name, u.created_at, \
                 s.last_seen_at < now() - interval '1 hour' as stale \
          from sessions s join users u on u.id = s.user_id \
@@ -165,18 +213,87 @@ async fn user_of_session(db: &PgPool, token: &str) -> Result<Option<User>, ApiEr
     Ok(Some(found.user))
 }
 
+// ---- API tokens ----
+
+/// The bearer token of the `Authorization` header, if the request has one (any `Bearer` value, valid or not).
+pub fn bearer_token(headers: &HeaderMap) -> Option<&str> {
+    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?.trim();
+    let (scheme, token) = value.split_once(' ').unwrap_or((value, ""));
+    scheme.eq_ignore_ascii_case("bearer").then(|| token.trim())
+}
+
+#[derive(sqlx::FromRow)]
+struct TokenUser {
+    #[sqlx(flatten)]
+    user: User,
+    token_id: Uuid,
+    token_name: String,
+    scopes: Vec<String>,
+    project_ids: Option<Vec<Uuid>>,
+    stale: bool,
+}
+
+/// Finds the user behind a live API token. Unknown, revoked and expired tokens give `None`. `last_used_at` is
+/// written at most once a minute.
+async fn user_of_token(db: &PgPool, token: &str) -> Result<Option<User>, ApiError> {
+    if !token.starts_with(TOKEN_PREFIX) {
+        return Ok(None);
+    }
+    let found: Option<TokenUser> = sqlx::query_as(
+        "select u.id, u.email::text as email, u.name, u.created_at, t.id as token_id, t.name as token_name, \
+                t.scopes, t.project_ids, \
+                (t.last_used_at is null or t.last_used_at < now() - interval '1 minute') as stale \
+         from api_tokens t join users u on u.id = t.user_id \
+         where t.token_hash = $1 and t.revoked_at is null and (t.expires_at is null or t.expires_at > now())",
+    )
+    .bind(token_hash(token))
+    .fetch_optional(db)
+    .await?;
+    let Some(found) = found else { return Ok(None) };
+    if found.stale {
+        sqlx::query("update api_tokens set last_used_at = now() where id = $1")
+            .bind(found.token_id)
+            .execute(db)
+            .await?;
+    }
+    let via =
+        TokenInfo { id: found.token_id, name: found.token_name, scopes: found.scopes, project_ids: found.project_ids };
+    Ok(Some(User { via: Some(via), ..found.user }))
+}
+
+/// The `agent` field of responses: which API token acted, or null for a person. The name is kept after the
+/// token is revoked.
+pub fn agent_json(token_id: Option<Uuid>, name: Option<String>) -> serde_json::Value {
+    match (token_id, name) {
+        (Some(id), Some(name)) => serde_json::json!({ "token_id": id, "name": name }),
+        _ => serde_json::Value::Null,
+    }
+}
+
 // ---- extractors ----
 
-/// The signed-in user; rejects with 401 for anonymous requests.
+/// The signed-in user (cookie session or API token); rejects with 401 for anonymous requests.
 pub struct CurrentUser(pub User);
 
-/// The signed-in user if there is one, for routes that also allow anonymous access.
+/// The signed-in user if there is one, for routes that also allow anonymous access. A request with a bearer
+/// token that is not valid is rejected with 401 instead of being treated as anonymous.
 pub struct MaybeUser(pub Option<User>);
+
+/// Like [`CurrentUser`], but only for cookie sessions: API tokens get 403. For everything that manages access
+/// (tokens, members, share links, joining a project).
+pub struct SessionUser(pub User);
 
 impl FromRequestParts<AppState> for MaybeUser {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
+        // A bearer token wins over a cookie; with a bad token the cookie is not consulted.
+        if let Some(token) = bearer_token(&parts.headers) {
+            return match user_of_token(&state.db, token).await? {
+                Some(user) => Ok(Self(Some(user))),
+                None => Err(ApiError::Unauthorized),
+            };
+        }
         match session_token(&parts.headers) {
             Some(token) => Ok(Self(user_of_session(&state.db, &token).await?)),
             None => Ok(Self(None)),
@@ -193,6 +310,18 @@ impl FromRequestParts<AppState> for CurrentUser {
     }
 }
 
+impl FromRequestParts<AppState> for SessionUser {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
+        let CurrentUser(user) = CurrentUser::from_request_parts(parts, state).await?;
+        if user.via.is_some() {
+            return Err(ApiError::Forbidden("this needs a signed-in session; API tokens cannot do it".into()));
+        }
+        Ok(Self(user))
+    }
+}
+
 // ---- CSRF ----
 
 /// Cross-site request forgery guard for `/api`.
@@ -203,8 +332,13 @@ impl FromRequestParts<AppState> for CurrentUser {
 /// (curl, server-side clients) are allowed: they cannot be driven by another site's page. The body of the
 /// mutating endpoints is JSON only, which a cross-site HTML form cannot send. Behind a reverse proxy the original
 /// host comes in `X-Forwarded-Host` (the Vite dev proxy and most proxies set it), which is accepted as well.
+///
+/// Requests with an `Authorization: Bearer` header skip the check: the header is never attached by a browser on
+/// its own, so a cross-site page cannot forge it, and the session cookie of such a request is ignored (see
+/// [`MaybeUser`]).
 pub async fn same_origin_only(req: Request, next: Next) -> Result<Response, ApiError> {
     if !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS)
+        && bearer_token(req.headers()).is_none()
         && req.headers().contains_key(header::ORIGIN)
         && !origin_matches_host(req.headers(), req.uri())
     {

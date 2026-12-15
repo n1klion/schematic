@@ -1,5 +1,6 @@
 // Typed calls of the notifications API (docs/api.md, "Notifications").
 
+import type { AgentRef } from "./agent";
 import { api } from "./client";
 
 export type NotificationKind = "thread_created" | "reply" | "thread_resolved" | "revision_published";
@@ -15,6 +16,8 @@ export interface Notification {
   anchor: { table: string; column: string | null } | null;
   /** Null once the user is deleted. */
   actor: { id: string; name: string } | null;
+  /** Set when the actor used an API token. */
+  agent: AgentRef | null;
   excerpt: string;
   created_at: string;
   read_at: string | null;

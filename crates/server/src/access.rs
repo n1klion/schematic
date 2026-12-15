@@ -65,12 +65,21 @@ pub async fn link_role(db: &PgPool, project_id: Uuid, token: &str) -> Result<Opt
 
 /// Decides the effective role: the higher of the membership role and the share-link role. A link gives an
 /// anonymous caller at most `viewer`. Unknown, deleted and inaccessible projects are all the same 404.
+///
+/// A caller authenticated with an API token gets at most the role its scopes allow (`read` viewer, `comment`
+/// commenter, `write` editor; never owner), only sees the projects the token is limited to, and share-link
+/// tokens are ignored for it.
 pub async fn project_access(
     db: &PgPool,
     project_id: Uuid,
     user: Option<&User>,
     share_token: Option<&str>,
 ) -> Result<Access, ApiError> {
+    let via = user.and_then(|u| u.via.as_ref());
+    if via.is_some_and(|t| !t.allows_project(project_id)) {
+        return Err(no_access());
+    }
+    let share_token = share_token.filter(|_| via.is_none());
     let project: Project = sqlx::query_as(
         "select id, name, description, created_at, updated_at from projects where id = $1 and deleted_at is null",
     )
@@ -95,6 +104,9 @@ pub async fn project_access(
         }
         None => None,
     };
-    let role = member.max(linked).ok_or_else(no_access)?;
+    let mut role = member.max(linked).ok_or_else(no_access)?;
+    if let Some(token) = via {
+        role = role.min(token.cap());
+    }
     Ok(Access { project, role })
 }

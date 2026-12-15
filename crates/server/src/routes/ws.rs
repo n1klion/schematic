@@ -18,7 +18,7 @@ use tokio::time::{Instant, MissedTickBehavior, interval_at};
 use uuid::Uuid;
 
 use crate::AppState;
-use crate::auth::{CurrentUser, origin_matches_host, session_alive, session_token};
+use crate::auth::{CurrentUser, bearer_token, origin_matches_host, session_alive, session_token};
 use crate::error::ApiError;
 use crate::notifications::{unread_count, unread_message};
 
@@ -38,6 +38,9 @@ async fn connect(
     upgrade: Result<WebSocketUpgrade, axum::extract::ws::rejection::WebSocketUpgradeRejection>,
     user: Result<CurrentUser, ApiError>,
 ) -> Result<Response, ApiError> {
+    if bearer_token(&headers).is_some() {
+        return Err(ApiError::Forbidden("API tokens cannot open the WebSocket".into()));
+    }
     if !origin_matches_host(&headers, &uri) {
         return Err(ApiError::Forbidden("cross-origin requests are not allowed".into()));
     }

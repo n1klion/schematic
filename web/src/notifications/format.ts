@@ -1,3 +1,4 @@
+import { authorLabel } from "../api/agent";
 import type { Notification } from "../api/notifications";
 
 /** `table` or `table.column`, or null for a notification without an anchor. */
@@ -6,8 +7,8 @@ function anchorText(n: Notification): string | null {
   return n.anchor.column === null ? n.anchor.table : `${n.anchor.table}.${n.anchor.column}`;
 }
 
-/** The actor of a notification, with a fallback for a deleted user. */
-export const actorName = (n: Notification): string => n.actor?.name ?? "Someone";
+/** The actor of a notification ("Claude Code (agent of Bob)" for an agent), with a fallback for a deleted user. */
+export const actorName = (n: Notification): string => authorLabel(n.actor?.name, n.agent, "Someone");
 
 /**
  * What happened, without the actor: "commented on shop.orders.status", "replied on …", "resolved a thread on …",
