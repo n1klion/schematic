@@ -262,8 +262,10 @@ async fn publishing_notifies_all_other_members(db: PgPool) {
 #[sqlx::test(migrations = "./migrations")]
 async fn list_unread_read_and_pagination(db: PgPool) {
     let c = Ctx::new(db).await;
+    // Notifications are written asynchronously: wait for each one so their order is the creation order.
     for i in 1..=5 {
         c.thread(&c.cy, &format!("thread {i}")).await;
+        c.wait_for(&c.ann, i).await;
     }
     let all = c.wait_for(&c.ann, 5).await;
     assert_eq!(c.unread(&c.ann).await, 5);
