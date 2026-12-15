@@ -4,12 +4,13 @@
 import type { Count, ThreadAnchor } from "../api/comments";
 import { resolveMarkers } from "../comments/markers";
 import type { Schema } from "../model";
-import { type PlacedBadge, buildBadges, hitBadge, placeBadges, rowAt } from "../render/badges";
+import { type BadgeSource, type PlacedBadge, buildBadges, hitBadge, placeBadges, rowAt } from "../render/badges";
 import { GlyphAtlas } from "../render/glyphs";
 import { type Camera, Renderer } from "../render/renderer";
 import { distanceToCurve, lineControlPoints } from "../render/lineGeometry";
 import { Builder, type Instances, LINE_WORDS, NO_SLOT, type Scene, buildGroups, buildLines, buildScene } from "../render/scene";
 import type { Highlights } from "../render/highlights";
+import type { DiagramSnapshot } from "../export/snapshot";
 import { type Theme, light, rgba } from "../render/theme";
 import { relatedSlots } from "./focus";
 import { Grid } from "./grid";
@@ -81,6 +82,7 @@ export class View {
   highlights: Highlights | null = null;
   private comments: Count[] = [];
   private badges: PlacedBadge[] = [];
+  private badgeItems: BadgeSource[] = [];
   private grid = new Grid();
   private tables: Uint32Array = new Uint32Array(0);
   private allSizes: Float64Array = new Float64Array(0);
@@ -175,6 +177,20 @@ export class View {
     this.updateGroups();
     this.rebuildBadges();
     this.invalidate();
+  }
+
+  /** The shown diagram as an export draws it (current positions, theme-independent); null before a schema is shown. */
+  snapshot(): (DiagramSnapshot & { atlas: GlyphAtlas }) | null {
+    if (!this.schema || this.tables.length === 0) return null;
+    return {
+      schema: this.schema,
+      tables: this.tables,
+      positions: this.positions.slice(),
+      sizes: this.allSizes,
+      atlas: this.atlas,
+      highlights: this.highlights,
+      badges: this.badgeItems,
+    };
   }
 
   /** Sets the open-thread counts of the shown file; they become badges on the commented rows. */
@@ -426,6 +442,7 @@ export class View {
       const slot = slotOf.get(m.table);
       if (slot !== undefined) items.push({ slot, column: m.column, anchor: m.anchor, count: m.open });
     }
+    this.badgeItems = items;
     this.badges = placeBadges(items, scene.sizes, this.atlas);
     this.renderer.setBadges(this.badges.length > 0 ? buildBadges(this.badges, this.atlas, this.renderer.theme) : null);
   }

@@ -74,4 +74,24 @@ describe("worker handlers", () => {
     expect(Array.from(again.tables)).toEqual(Array.from(placed.tables));
     expect(Array.from(again.positions)).toEqual(Array.from(moved));
   });
+
+  it("exports SQL for Postgres and Mongoose schemas for MongoDB", () => {
+    const h = createHandlers();
+    const sql = h.exportText({ text: example("shop-postgres"), format: "sql" });
+    expect(sql.error).toBeNull();
+    expect(sql.output).toContain("CREATE TABLE");
+    const mongoose = h.exportText({ text: example("shop-mongo"), format: "mongoose" });
+    expect(mongoose.error).toBeNull();
+    expect(mongoose.output).toContain("mongoose");
+    expect(mongoose.diagnostics).toEqual([]);
+  });
+
+  it("reports an export that cannot run instead of throwing", () => {
+    const h = createHandlers();
+    const r = h.exportText({ text: example("shop-postgres"), format: "mongoose" });
+    expect(r.output ?? "").not.toContain("CREATE TABLE");
+    const missing = h.exportText({ text: example("shop-postgres"), format: "sql", db: "nope" });
+    expect(missing.output).toBeNull();
+    expect(missing.error).toMatch(/nope/);
+  });
 });

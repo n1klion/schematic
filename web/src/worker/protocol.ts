@@ -1,6 +1,6 @@
 // Messages between the app and the schema worker. Every request has an id; the reply carries the same id.
 
-import type { Style } from "../model";
+import type { Diagnostic, Style } from "../model";
 
 export interface Requests {
   /** Parse a schema. The model is returned as JSON text (see `parseModel`): a string transfers far faster than the
@@ -32,6 +32,12 @@ export interface Requests {
     result: { layout: string };
   };
   format: { args: { text: string }; result: { text: string } };
+  /** SQL DDL (`sql`) or Mongoose schemas (`mongoose`) of a schema text. `output` is null and `error` set when the export
+   * cannot run (an unknown database, or one of the wrong engine); a text with errors is still exported. */
+  exportText: {
+    args: { text: string; format: "sql" | "mongoose"; db?: string };
+    result: { output: string | null; diagnostics: Diagnostic[]; error: string | null };
+  };
 }
 
 export type Op = keyof Requests;

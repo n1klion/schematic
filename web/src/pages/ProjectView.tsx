@@ -65,6 +65,9 @@ import type { Env } from "../ui/env";
 import { DiffLegend } from "../viewer/DiffLegend";
 import { type CanvasEvents, parseSchema, useViewer } from "../viewer/useViewer";
 import { ViewerShell } from "../viewer/ViewerShell";
+import { ExportMenu } from "../export/ExportMenu";
+import { exportBaseName } from "../export/options";
+import { fetchServerExport } from "../export/text";
 
 /** The open file: its version (bumped by every save) and the saver (text + layout) bound to it. */
 interface FileCtx {
@@ -613,6 +616,18 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
   const sourceReadOnly = !canEdit || readOnly;
   const shownError = fileError ?? viewer.error;
 
+  // Exports: the open file of the draft, or of the revision being viewed. SQL and Mongoose are made by the server from
+  // the saved file, so pending edits are saved first.
+  const exportPath = revision ? (revision.path ?? rev?.files[0]?.path ?? "") : activePath;
+  const exportBase = exportBaseName(project.name, exportPath, revision?.number ?? null);
+  const generateExport =
+    exportPath && !loading
+      ? async (format: "sql" | "mongoose") => {
+          if (!readOnly) await cur.current?.saver.flush();
+          return fetchServerExport(pid, format, { path: exportPath, revision: revision?.number ?? null });
+        }
+      : null;
+
   const toggleChanges = () => navigate(`${location.pathname}${changesOn ? "" : "?changes=1"}`, { replace: true });
   const toggleComments = () => {
     setHistoryOpen(false);
@@ -723,6 +738,7 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
               <GitPullRequest />
               {openProposals > 0 && <CountDot n={openProposals} />}
             </IconButton>
+            <ExportMenu viewer={viewer} theme={env.theme.effective} baseName={exportBase} generate={generateExport} />
             {canEdit && (
               <Button variant="outline" size="sm" onClick={() => setDialog({ kind: "share" })}>
                 <Share2 />

@@ -16,6 +16,9 @@ const worker = new SchemaWorker();
 /** Formats schema text in the worker; rejects when the text has syntax errors. */
 export const formatSchema = (text: string) => worker.call("format", { text }).then((r) => r.text);
 
+/** SQL DDL or Mongoose schemas of a schema text, generated in the worker. */
+export const exportText = (text: string, format: "sql" | "mongoose", db?: string) => worker.call("exportText", { text, format, db });
+
 /** Parses `text` in the worker without disturbing the schema being shown (the base of a proposal). */
 export const parseSchema = async (text: string): Promise<Schema> => parseModel((await worker.call("parse", { text })).modelJson).schema;
 
@@ -305,6 +308,13 @@ export function useViewer(effective: "light" | "dark", onLayout?: (layoutJson: s
   /** Shows the open-thread counts of the open file as badges on the canvas. */
   const setComments = useCallback((counts: Count[]) => viewRef.current?.setComments(counts), []);
 
+  /** The shown diagram for an export, with the selected slots; null when nothing is shown. */
+  const exportSource = useCallback(() => {
+    const view = viewRef.current;
+    const snapshot = view?.snapshot();
+    return view && snapshot ? { snapshot, selected: [...view.selected].sort((a, b) => a - b) } : null;
+  }, []);
+
   const leaveSearch = useCallback(() => viewRef.current?.canvas.focus(), []);
 
   useEffect(() => {
@@ -351,6 +361,7 @@ export function useViewer(effective: "light" | "dark", onLayout?: (layoutJson: s
     pick,
     highlight,
     setComments,
+    exportSource,
     leaveSearch,
   };
 }

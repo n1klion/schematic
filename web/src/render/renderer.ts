@@ -383,6 +383,8 @@ export class Renderer {
   highlightLine: number | null = null;
   /** A selection is focused: tables with state 0 and their lines are dimmed (a uniform, no instance changes). */
   focus = false;
+  /** Clear to transparent instead of the theme's background (needs a context created with `alpha`). */
+  transparent = false;
   /** Slots drawn again on top of everything (the ones being dragged). */
   top: number[] = [];
   width = 1;
@@ -393,8 +395,10 @@ export class Renderer {
     readonly canvas: HTMLCanvasElement,
     readonly atlas: GlyphAtlas,
     public theme: Theme,
+    /** `alpha`: the drawing buffer has an alpha channel (needed to export a transparent background). */
+    opts: { alpha?: boolean } = {},
   ) {
-    const gl = canvas.getContext("webgl2", { antialias: false, premultipliedAlpha: true, alpha: false });
+    const gl = canvas.getContext("webgl2", { antialias: false, premultipliedAlpha: true, alpha: opts.alpha ?? false });
     if (!gl) throw new Error("WebGL2 is not available");
     this.gl = gl;
     this.rectProgram = program(gl, RECT_VS, RECT_FS);
@@ -419,6 +423,11 @@ export class Renderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  }
+
+  /** Frees the GPU context (a renderer made for a one-off export). */
+  dispose() {
+    this.gl.getExtension("WEBGL_lose_context")?.loseContext();
   }
 
   resize(width: number, height: number, dpr: number) {
@@ -514,7 +523,7 @@ export class Renderer {
       this.atlasVersion = this.atlas.version;
     }
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-    gl.clearColor(...rgbaFloat(this.theme.background));
+    gl.clearColor(...(this.transparent ? ([0, 0, 0, 0] as [number, number, number, number]) : rgbaFloat(this.theme.background)));
     gl.clear(gl.COLOR_BUFFER_BIT);
 
     const view = [camera.x, camera.y, camera.zoom, this.dpr] as const;

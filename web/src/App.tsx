@@ -1,8 +1,9 @@
-import { useLayoutEffect } from "react";
+import { Suspense, lazy, useLayoutEffect } from "react";
 import { useRealtimeConnection } from "./realtime/hooks";
 import { useRoute } from "./router";
 import { useAuth } from "./ui/AuthMenu";
 import { TooltipProvider } from "@/components/ui/tooltip";
+const Toaster = lazy(() => import("@/components/ui/sonner").then((m) => ({ default: m.Toaster })));
 import { useTheme } from "./ui/ThemeToggle";
 import type { Env } from "./ui/env";
 import { ExamplesPage } from "./pages/ExamplesPage";
@@ -16,6 +17,9 @@ export function App() {
   return (
     <TooltipProvider delayDuration={300}>
       <Routes theme={theme} />
+      <Suspense fallback={null}>
+        <Toaster theme={theme.effective} position="bottom-right" closeButton />
+      </Suspense>
     </TooltipProvider>
   );
 }

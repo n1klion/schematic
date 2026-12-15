@@ -7,7 +7,10 @@ import type { Env } from "../ui/env";
 import { Link } from "../router";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { useViewer } from "../viewer/useViewer";
+import { exportText, useViewer } from "../viewer/useViewer";
+import { ExportMenu } from "../export/ExportMenu";
+import { exportBaseName } from "../export/options";
+import { fromWasm } from "../export/text";
 import { ViewerShell } from "../viewer/ViewerShell";
 
 const src = new URLSearchParams(location.search).get("src");
@@ -35,7 +38,8 @@ export function ExamplesPage({ env }: { env: Env }) {
     };
   }, [name, open, setError]);
 
-  const { schema, timings, selected, error } = v;
+  const { schema, timings, selected, error, source } = v;
+  const baseName = exportBaseName("examples", name === src ? new URL(src!, location.href).pathname : name, null);
   return (
     <ViewerShell
       viewer={v}
@@ -71,6 +75,7 @@ export function ExamplesPage({ env }: { env: Env }) {
               Editor
             </Button>
           )}
+          <ExportMenu viewer={v} theme={env.theme.effective} baseName={baseName} generate={source ? async (format) => fromWasm(await exportText(source, format)) : null} />
           {selected.length > 0 && <span data-testid="selection">{selected.length} selected</span>}
           {error && <span className="text-sm text-destructive">{error}</span>}
           <ThemeToggle pref={env.theme.pref} onChange={env.theme.setPref} />

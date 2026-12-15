@@ -3,7 +3,7 @@
 
 import type { Column, Endpoint, Schema, Table } from "../model";
 import { ICON_BRACES, ICON_BUBBLE, ICON_DOT, ICON_KEY, ICON_LAYERS, ICON_LINK, type GlyphSource, SDF_SIZE, type Weight, measureText } from "./glyphs";
-import type { Highlights } from "./highlights";
+import type { Highlights, TableHighlight } from "./highlights";
 import { type Theme, rgba } from "./theme";
 
 // Card geometry and fonts are ported from MongoGram's `Metrics` (Theme.swift: header 27, row 18, padding 8, icon
@@ -14,15 +14,22 @@ export const ROW = 18;
 export const PAD = 8;
 /** Width of the gutter with the row icon, and of the `{}` icon before an embed's title. */
 export const ICON_COL = 15;
-const TITLE_PX = 12;
-const ROW_PX = 11;
-const TYPE_PX = 10;
-const KIND_PX = 9;
+export const TITLE_PX = 12;
+export const ROW_PX = 11;
+export const TYPE_PX = 10;
+export const KIND_PX = 9;
 const MIN_W = 160;
 const MAX_W = 420;
 export const RADIUS = 6;
+/** Baseline offsets: header texts from the header's middle, row texts from the row's middle. */
+export const BASE = { title: 4.2, kind: 3.2, name: 4, type: 3.6 };
+/** Icon boxes (square, top-left anchored): in a row, and the `{}` before an embed's title. */
+export const ICON_PX = 10;
+export const EMBED_ICON_PX = 10.5;
+export const BUBBLE_PX = 11;
+export const DOT_PX = 6;
 /** Room for the comment icon at the right of a header. */
-const NOTE_W = 18;
+export const NOTE_W = 18;
 /** Shadow offset in world units (MongoGram: radius 8, offset (0, 2)). */
 export const SHADOW_DY = 2;
 /** Gaussian sigma of the card shadow, world units (half the Core Animation radius). */
@@ -38,7 +45,7 @@ export const FAR_TINT = 0.25;
 /** Far-zoom table titles are enlarged up to this share of the card width. */
 const FAR_TITLE_FILL = 0.9;
 const FAR_TITLE_MIN_PX = 11;
-const GROUP_TITLE_PX = 14;
+export const GROUP_TITLE_PX = 14;
 const GROUP_TITLE_MIN_PX = 13;
 const GROUP_TITLE_MAX_K = 40;
 
@@ -216,31 +223,34 @@ export class Builder {
    * when the full width of `text` is already known.
    */
   fit(text: string, max: number, px: number, weight: Weight, width = measureText(this.atlas, text, px, weight)): string {
-    if (width <= max) {
-      this.fitted = width;
-      return text;
-    }
-    const scale = px / SDF_SIZE;
-    const ellipsis = this.atlas.glyph(0x2026, weight).advance * scale;
-    let pen = 0;
-    let end = 0; // string index after the longest prefix that fits together with the ellipsis
-    let endPen = 0;
-    for (let i = 0; i < text.length; ) {
-      const cp = text.codePointAt(i)!;
-      const next = i + (cp > 0xffff ? 2 : 1);
-      pen += this.atlas.glyph(cp, weight).advance * scale;
-      if (pen + ellipsis > max) break;
-      end = next;
-      endPen = pen;
-      i = next;
-    }
-    this.fitted = endPen + ellipsis;
-    return text.slice(0, end) + "…";
+    const r = fitText(this.atlas, text, max, px, weight, width);
+    this.fitted = r.width;
+    return r.text;
   }
 }
 
+/** `text` cut with an ellipsis to fit in `max` pixels, and the width of the result. */
+export function fitText(atlas: GlyphSource, text: string, max: number, px: number, weight: Weight, width = measureText(atlas, text, px, weight)): { text: string; width: number } {
+  if (width <= max) return { text, width };
+  const scale = px / SDF_SIZE;
+  const ellipsis = atlas.glyph(0x2026, weight).advance * scale;
+  let pen = 0;
+  let end = 0; // string index after the longest prefix that fits together with the ellipsis
+  let endPen = 0;
+  for (let i = 0; i < text.length; ) {
+    const cp = text.codePointAt(i)!;
+    const next = i + (cp > 0xffff ? 2 : 1);
+    pen += atlas.glyph(cp, weight).advance * scale;
+    if (pen + ellipsis > max) break;
+    end = next;
+    endPen = pen;
+    i = next;
+  }
+  return { text: text.slice(0, end) + "…", width: endPen + ellipsis };
+}
+
 /** Header tag of non-table kinds (embeds are recognizable by their dashed look). */
-const KIND_LABEL: Record<string, string> = {
+export const KIND_LABEL: Record<string, string> = {
   view: "view",
   materialized_view: "mat. view",
   dictionary: "dictionary",
@@ -299,7 +309,7 @@ export interface Scene {
 }
 
 /** `color` with its alpha replaced by `alpha` (0..1). */
-function withAlpha(color: number, alpha: number): number {
+export function withAlpha(color: number, alpha: number): number {
   return ((color & 0x00ffffff) | (Math.round(alpha * 255) << 24)) >>> 0;
 }
 
@@ -313,8 +323,8 @@ export function mixColor(a: number, b: number, t: number): number {
 export const MARK_FILL = 0.14;
 export const MARK_TINT = 0.5;
 /** Opacity of the row band of an added or changed column. */
-const COLUMN_BAND = 0.3;
-const MARK_TEXT: Record<string, string> = { added: "new", modified: "changed", removed: "removed" };
+export const COLUMN_BAND = 0.3;
+export const MARK_TEXT: Record<string, string> = { added: "new", modified: "changed", removed: "removed" };
 
 export function headerColor(schema: Schema, t: Table, theme: Theme): number {
   if (t.color) return rgba(t.color);
@@ -341,6 +351,55 @@ function embedColor(schema: Schema, ti: number, parent: Map<number, number>, the
     if (pt.kind !== "embed" || pt.color) return headerColor(schema, pt, theme);
   }
   return headerColor(schema, own, theme);
+}
+
+/** The colors of one card: header, body, outline, far-zoom tint and text. Shared by the canvas scene and the SVG export. */
+export interface CardStyle {
+  /** The table's own color (an embed's header is a light tint of it). */
+  base: number;
+  head: number;
+  fill: number;
+  stroke: number;
+  tint: number;
+  rowName: number;
+  rowNullable: number;
+  titleColor: number;
+}
+
+export function cardStyle(schema: Schema, ti: number, parent: Map<number, number>, theme: Theme, mark?: TableHighlight): CardStyle {
+  const t = schema.tables[ti]!;
+  const embed = t.kind === "embed";
+  const card = rgba(theme.card);
+  const border = rgba(theme.border);
+  const nameColor = rgba(theme.text);
+  const nullableColor = rgba(theme.text, 0.78);
+  const typeColor = rgba(theme.muted);
+  const base = embed ? embedColor(schema, ti, parent, theme) : headerColor(schema, t, theme);
+  // Embeds get a light tint of their color instead of a solid header.
+  let head = embed ? mixColor(card, base, theme.dark ? 0.3 : 0.2) : base;
+  let fill = card;
+  let stroke = embed ? withAlpha(base, 0.65) : border;
+  let tint = withAlpha(embed ? head : base, FAR_TINT);
+  let rowName = nameColor;
+  let rowNullable = nullableColor;
+  if (mark) {
+    const mc = rgba(theme.diff[mark.mark]);
+    fill = mixColor(card, mc, MARK_FILL);
+    stroke = mc;
+    tint = withAlpha(mc, MARK_TINT);
+    if (mark.mark === "removed") {
+      head = mixColor(head, mc, 0.6);
+      rowName = rowNullable = typeColor;
+    }
+  }
+  return { base, head, fill, stroke, tint, rowName, rowNullable, titleColor: embed ? nameColor : headerTextColor(head) };
+}
+
+/** Parent table of every embedded table (through embedding refs). */
+export function embedParents(schema: Schema): Map<number, number> {
+  const parent = new Map<number, number>();
+  for (const r of schema.refs) if (r.kind === "embedding") parent.set(r.to.table, r.from.table);
+  return parent;
 }
 
 /**
@@ -372,11 +431,7 @@ export function buildScene(
   const rectStart = new Uint32Array(n + 1);
   const glyphStart = new Uint32Array(n + 1);
   const labelStart = new Uint32Array(n + 1);
-  const card = rgba(theme.card);
-  const border = rgba(theme.border);
   const kindColor = rgba(theme.kind);
-  const nameColor = rgba(theme.text);
-  const nullableColor = rgba(theme.text, 0.78);
   const typeColor = rgba(theme.muted);
   const embeddedColor = rgba(theme.embedded);
   const dotColor = rgba(theme.selection, 0.7);
@@ -388,8 +443,7 @@ export function buildScene(
   const gloss = theme.dark ? 0.06 : 0.1;
   const white = rgba("#ffffff");
   const none = 0;
-  const parent = new Map<number, number>();
-  for (const r of schema.refs) if (r.kind === "embedding") parent.set(r.to.table, r.from.table);
+  const parent = embedParents(schema);
 
   for (let s = 0; s < n; s++) {
     const ti = tables[s]!;
@@ -404,25 +458,7 @@ export function buildScene(
     labelStart[s] = b.labels.count;
 
     const mark = highlights?.get(t.id);
-    const base = embed ? embedColor(schema, ti, parent, theme) : headerColor(schema, t, theme);
-    // Embeds get a light tint of their color instead of a solid header.
-    let head = embed ? mixColor(card, base, theme.dark ? 0.3 : 0.2) : base;
-    let fill = card;
-    let stroke = embed ? withAlpha(base, 0.65) : border;
-    let tint = withAlpha(embed ? head : base, FAR_TINT);
-    let rowName = nameColor;
-    let rowNullable = nullableColor;
-    if (mark) {
-      const mc = rgba(theme.diff[mark.mark]);
-      fill = mixColor(card, mc, MARK_FILL);
-      stroke = mc;
-      tint = withAlpha(mc, MARK_TINT);
-      if (mark.mark === "removed") {
-        head = mixColor(head, mc, 0.6);
-        rowName = rowNullable = typeColor;
-      }
-    }
-    const titleColor = embed ? nameColor : headerTextColor(head);
+    const { base, head, fill, stroke, tint, rowName, rowNullable, titleColor } = cardStyle(schema, ti, parent, theme, mark);
 
     sb.rect(0, SHADOW_DY, w, h, shadowColor, none, RADIUS, s, 0, RECT_SHADOW);
     b.rect(0, 0, w, h, fill, none, RADIUS, s, tint);
@@ -435,12 +471,12 @@ export function buildScene(
     let titleX = PAD;
     if (embed) {
       const iconColor = theme.dark ? mixColor(base, white, 0.4) : base;
-      b.text(String.fromCodePoint(ICON_BRACES), PAD, mid - 5.25, 10.5, 0, iconColor, s);
+      b.text(String.fromCodePoint(ICON_BRACES), PAD, mid - EMBED_ICON_PX / 2, EMBED_ICON_PX, 0, iconColor, s);
       titleX += ICON_COL;
     }
     let right = w - PAD;
     if (t.note) {
-      b.text(String.fromCodePoint(ICON_BUBBLE), w - PAD - 5 - 5.5, mid - 5.5, 11, 0, withAlpha(titleColor, 0.7), s);
+      b.text(String.fromCodePoint(ICON_BUBBLE), w - PAD - 5 - BUBBLE_PX / 2, mid - BUBBLE_PX / 2, BUBBLE_PX, 0, withAlpha(titleColor, 0.7), s);
       right -= NOTE_W;
     }
     let titleMax = right - titleX;
@@ -448,17 +484,17 @@ export function buildScene(
     if (kind) {
       const kw = measureText(atlas, kind, KIND_PX, 0);
       right -= kw;
-      b.text(kind, right, mid + 3.2, KIND_PX, 0, kindColor, s);
+      b.text(kind, right, mid + BASE.kind, KIND_PX, 0, kindColor, s);
       titleMax -= kw + PAD;
       right -= PAD;
     }
     if (mark) {
       const tag = MARK_TEXT[mark.mark]!;
       const tw = measureText(atlas, tag, KIND_PX, 1);
-      b.text(tag, right - tw, mid + 3.2, KIND_PX, 1, titleColor, s);
+      b.text(tag, right - tw, mid + BASE.kind, KIND_PX, 1, titleColor, s);
       titleMax -= tw + PAD;
     }
-    b.text(b.fit(localName(t), titleMax, TITLE_PX, 1), titleX, mid + 4.2, TITLE_PX, 1, titleColor, s);
+    b.text(b.fit(localName(t), titleMax, TITLE_PX, 1), titleX, mid + BASE.title, TITLE_PX, 1, titleColor, s);
 
     // Far zoom: the title centered on the card, enlarged up to FAR_TITLE_FILL of its width.
     const farMax = w * FAR_TITLE_FILL;
@@ -480,21 +516,21 @@ export function buildScene(
       const icon = columnIcon(c);
       if (icon !== null) {
         const color = c.pk ? pkColor : c.fk ? fkColor : embeddedColor;
-        b.text(String.fromCodePoint(icon), PAD, rmid - 5, 10, 0, color, s);
+        b.text(String.fromCodePoint(icon), PAD, rmid - ICON_PX / 2, ICON_PX, 0, color, s);
       }
       // Type, right-aligned, at most 55% of the room right of the gutter.
       const typeMax = (w - 2 * PAD - ICON_COL) * 0.55;
       const ty = b.fit(c.ty.text, typeMax, TYPE_PX, 2);
       const typeW = b.fitted;
-      b.text(ty, w - PAD - typeW, rmid + 3.6, TYPE_PX, 2, c.embed !== null ? embeddedColor : typeColor, s);
+      b.text(ty, w - PAD - typeW, rmid + BASE.type, TYPE_PX, 2, c.embed !== null ? embeddedColor : typeColor, s);
       // Name, then a dot when the column has a note. Nullable columns are a bit lighter.
       const weight: Weight = c.pk ? 1 : 0;
       const nameX = PAD + ICON_COL;
       const maxName = w - PAD - typeW - nameX - 10 - (c.note ? 8 : 0);
       const name = b.fit(c.name, Math.max(0, maxName), ROW_PX, weight);
       const nameW = b.fitted;
-      b.text(name, nameX, rmid + 4, ROW_PX, weight, c.not_null || c.pk ? rowName : rowNullable, s);
-      if (c.note) b.text(String.fromCodePoint(ICON_DOT), nameX + nameW + 4 + 1.5 - 3, rmid - 3, 6, 0, dotColor, s);
+      b.text(name, nameX, rmid + BASE.name, ROW_PX, weight, c.not_null || c.pk ? rowName : rowNullable, s);
+      if (c.note) b.text(String.fromCodePoint(ICON_DOT), nameX + nameW + 4 + 1.5 - DOT_PX / 2, rmid - DOT_PX / 2, DOT_PX, 0, dotColor, s);
     });
     b.rect(0, 0, w, h, none, stroke, RADIUS, s, 0, embed ? RECT_DASHED : 0);
   }
@@ -511,17 +547,21 @@ function clampK(k: number): number {
   return Math.min(GROUP_TITLE_MAX_K, Math.max(1, k));
 }
 
-/** Group boxes around their member tables, in world coordinates. Rebuilt whenever tables move. */
-export function buildGroups(
-  schema: Schema,
-  scene: Scene,
-  positions: Float32Array,
-  atlas: GlyphSource,
-  theme: Theme,
-): { rects: Instances; labels: Instances } {
-  const b = new Builder(atlas);
+export interface GroupBox {
+  name: string;
+  /** The group's own color, if it has one. */
+  color: string | null;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+/** The box of every group that has a table among `tables`: the members' bounds plus padding and room for the title. */
+export function groupBoxes(schema: Schema, tables: ArrayLike<number>, positions: ArrayLike<number>, sizes: ArrayLike<number>): GroupBox[] {
   const slotOf = new Map<number, number>();
-  scene.tables.forEach((t, s) => slotOf.set(t, s));
+  for (let s = 0; s < tables.length; s++) slotOf.set(tables[s]!, s);
+  const out: GroupBox[] = [];
   for (const g of schema.groups) {
     let x0 = Infinity;
     let y0 = Infinity;
@@ -534,26 +574,46 @@ export function buildGroups(
       const y = positions[s * 2 + 1]!;
       x0 = Math.min(x0, x);
       y0 = Math.min(y0, y);
-      x1 = Math.max(x1, x + scene.sizes[s * 2]!);
-      y1 = Math.max(y1, y + scene.sizes[s * 2 + 1]!);
+      x1 = Math.max(x1, x + sizes[s * 2]!);
+      y1 = Math.max(y1, y + sizes[s * 2 + 1]!);
     }
     if (x0 === Infinity) continue;
+    out.push({ name: g.name, color: g.color, x0: x0 - GROUP_PADDING, y0: y0 - GROUP_PADDING - GROUP_TITLE, x1: x1 + GROUP_PADDING, y1: y1 + GROUP_PADDING });
+  }
+  return out;
+}
+
+/** Fill / outline opacity and corner radius of a group box. */
+export const GROUP_FILL = 0.07;
+export const GROUP_STROKE = 0.55;
+export const GROUP_RADIUS = 12;
+/** The group title hangs from the top-left corner: inset and baseline offset from the box's top. */
+export const GROUP_TITLE_X = 14;
+export const GROUP_TITLE_BASE = 24;
+
+/** Group boxes around their member tables, in world coordinates. Rebuilt whenever tables move. */
+export function buildGroups(
+  schema: Schema,
+  scene: Scene,
+  positions: Float32Array,
+  atlas: GlyphSource,
+  theme: Theme,
+): { rects: Instances; labels: Instances } {
+  const b = new Builder(atlas);
+  for (const g of groupBoxes(schema, scene.tables, positions, scene.sizes)) {
+    const { x0, y0, x1, y1 } = g;
     const color = g.color ?? theme.group;
-    x0 -= GROUP_PADDING;
-    x1 += GROUP_PADDING;
-    y0 -= GROUP_PADDING + GROUP_TITLE;
-    y1 += GROUP_PADDING;
-    b.rect(x0, y0, x1 - x0, y1 - y0, rgba(color, 0.07), rgba(color, 0.55), 12, NO_SLOT);
+    b.rect(x0, y0, x1 - x0, y1 - y0, rgba(color, GROUP_FILL), rgba(color, GROUP_STROKE), GROUP_RADIUS, NO_SLOT);
     // The title hangs from the top-left corner and grows from it, up to the box width.
     const title = b.fit(g.name, Math.max(1, x1 - x0 - 28), GROUP_TITLE_PX, 1);
     const maxK = clampK((x1 - x0 - 28) / Math.max(1, b.fitted));
-    b.label(title, x0 + 14, y0 + 10, 0, 14, GROUP_TITLE_PX, 1, rgba(color), NO_SLOT, GROUP_TITLE_MIN_PX, maxK, 0, Infinity);
+    b.label(title, x0 + GROUP_TITLE_X, y0 + 10, 0, 14, GROUP_TITLE_PX, 1, rgba(color), NO_SLOT, GROUP_TITLE_MIN_PX, maxK, 0, Infinity);
   }
   return { rects: b.rects, labels: b.labels };
 }
 
 /** Y of the attachment point of a line end inside the card: the first column's row, or the header center. */
-function endpointRow(schema: Schema, e: Endpoint): number {
+export function endpointRow(schema: Schema, e: Endpoint): number {
   const c = e.columns[0];
   if (c === undefined || c >= (schema.tables[e.table]?.columns.length ?? 0)) return HEADER / 2;
   return HEADER + c * ROW + ROW / 2;

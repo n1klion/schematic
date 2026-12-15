@@ -1,6 +1,6 @@
 // Request handlers of the schema worker. Kept free of worker globals so tests can run them directly.
 
-import { Document, format } from "../wasm/pkg/schematic_wasm.js";
+import { Document, exportMongoose, exportSql, format } from "../wasm/pkg/schematic_wasm.js";
 import type { Op, Requests } from "./protocol";
 
 export type Handlers = { [K in Op]: (args: Requests[K]["args"]) => Requests[K]["result"] };
@@ -40,6 +40,10 @@ export function createHandlers(): Handlers {
     },
     format({ text }) {
       return { text: format(text) };
+    },
+    exportText({ text, format, db }) {
+      const json = (format === "sql" ? exportSql : exportMongoose)(text, db ?? null);
+      return JSON.parse(json) as Requests["exportText"]["result"];
     },
   };
 }
