@@ -8,8 +8,9 @@ export interface Theme {
   selection: string;
   /** Comment badges. */
   comment: string;
-  title: string;
-  kind: string;
+  /** Header tint: share of the table color mixed into the card color; a table without a color gets `headNeutral`. */
+  headTint: number;
+  headNeutral: number;
   text: string;
   muted: string;
   /** Hairlines between rows. */
@@ -29,29 +30,28 @@ export interface Theme {
   header: Record<string, string>;
 }
 
-const NEUTRAL = "#5e6b7d";
+const NEUTRAL = "#64748b";
 
 export const light: Theme = {
   dark: false,
-  // Colors and the card look are ported from MongoGram's Theme.swift (light).
-  background: "#f4f5f7",
+  background: "#eef1f5",
   card: "#ffffff",
-  border: "#dde1e6",
+  border: "#e2e5ea",
   selection: "#2f6feb",
   comment: "#d9480f",
-  title: "#ffffff",
-  kind: "#ffffffb3",
+  headTint: 0.1,
+  headNeutral: 0.05,
   text: "#1d2129",
   muted: "#7a828e",
   divider: "#eef0f3",
   pk: "#d99a0b",
   fk: "#5b8def",
   embedded: "#0e8f7e",
-  shadow: 0.1,
+  shadow: 0.08,
   group: "#6e7781",
   diff: { added: "#1a9a47", modified: "#d08a00", removed: "#d1242f" },
   line: { reference: "#a3abb7", embedding: "#0e8f7ebf", lineage: "#8a5cc4", crossDatabase: "#d97706" },
-  /** Tables without a color of their own get the neutral header (MongoGram `Palette.neutral`). */
+  /** Tables without a color of their own get the neutral slate accent. */
   header: {
     postgres: NEUTRAL,
     mongodb: NEUTRAL,
@@ -65,16 +65,16 @@ export const light: Theme = {
 
 export const dark: Theme = {
   dark: true,
-  background: "#15171c",
-  card: "#1f2229",
-  border: "#30343d",
+  background: "#12151b",
+  card: "#1b1f27",
+  border: "#2b313c",
   selection: "#5b9bff",
   comment: "#e8590c",
-  title: "#ffffff",
-  kind: "#ffffffb3",
-  text: "#e7e9ee",
-  muted: "#8a92a0",
-  divider: "#292d35",
+  headTint: 0.18,
+  headNeutral: 0.1,
+  text: "#e6e8ec",
+  muted: "#8b93a1",
+  divider: "#232833",
   pk: "#f2b84b",
   fk: "#7ea6f5",
   embedded: "#3cc8b4",

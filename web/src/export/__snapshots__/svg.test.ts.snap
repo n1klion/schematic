@@ -12,23 +12,22 @@ exports[`buildSvg > draws cards, rows, icons, group, lines and markers 1`] = `
 .s4{stroke:#0e8f7e;stroke-opacity:0.75;stroke-dasharray:6 4}
 .s5{fill:none;stroke:#eef0f3;stroke-width:1}
 .s6{fill:#ffffff}
-.s7{fill:#6e7a8a}
-.s8{fill:#5e6b7d}
-.s9{fill:#ffffff;stroke:#ffffff;opacity:0.7}
-.sa{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", Inter, "Helvetica Neue", Arial, sans-serif;font-size:12px;font-weight:600;fill:#ffffff}
-.sb{fill:#d99a0b;stroke:#d99a0b}
-.sc{font-family:ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;font-size:10px;fill:#7a828e;text-anchor:end}
-.sd{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", Inter, "Helvetica Neue", Arial, sans-serif;font-size:11px;font-weight:600;fill:#1d2129}
-.se{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", Inter, "Helvetica Neue", Arial, sans-serif;font-size:11px;fill:#1d2129;fill-opacity:0.78}
-.sf{fill:none;stroke:#dde1e6;stroke-width:1}
+.s7{fill:#f7f8f9}
+.s8{fill:#64748b}
+.s9{fill:none;stroke:#e2e5ea;stroke-width:1}
+.sa{fill:#7a828e;stroke:#7a828e}
+.sb{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", Inter, "Helvetica Neue", Arial, sans-serif;font-size:12px;font-weight:600;fill:#1d2129}
+.sc{fill:#d99a0b;stroke:#d99a0b}
+.sd{font-family:ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;font-size:10px;fill:#7a828e;text-anchor:end}
+.se{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", Inter, "Helvetica Neue", Arial, sans-serif;font-size:11px;font-weight:600;fill:#1d2129}
+.sf{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", Inter, "Helvetica Neue", Arial, sans-serif;font-size:11px;fill:#1d2129;fill-opacity:0.78}
 .sg{fill:#5b8def;stroke:#5b8def}
 .sh{fill:#2f6feb;stroke:#2f6feb;opacity:0.7}
-.si{fill:#dfe1e5}
-.sj{fill:#5e6b7d;stroke:#5e6b7d}
-.sk{font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", Inter, "Helvetica Neue", Arial, sans-serif;font-size:12px;font-weight:600;fill:#1d2129}
-.sl{fill:none;stroke:#5e6b7d;stroke-opacity:0.65;stroke-width:1;stroke-dasharray:4 3}
-.sm{fill:#f4f5f7}
-.sn{fill:#000;fill-opacity:0.1}
+.si{fill:#e0e3e8}
+.sj{fill:#64748b;stroke:#64748b}
+.sk{fill:none;stroke:#64748b;stroke-opacity:0.65;stroke-width:1;stroke-dasharray:4 3}
+.sl{fill:#eef1f5}
+.sm{fill:#000;fill-opacity:0.08}
 </style>
 <symbol id="i-key" viewBox="0 0 32 32"><path fill-rule="evenodd" stroke="none" d="M9 9a7 7 0 1 0 14 0a7 7 0 1 0-14 0zM13.2 9a2.8 2.8 0 1 0 5.6 0a2.8 2.8 0 1 0-5.6 0z"/><path stroke="none" d="M14.2 14h3.6v17h-3.6zM17.5 21.5h5v3.4h-5zM17.5 27h4v3.4h-4z"/></symbol>
 <symbol id="i-link" viewBox="0 0 32 32"><g fill="none" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" transform="translate(16 16) rotate(-45)"><rect x="-14" y="-5.5" width="16" height="11" rx="5.5"/><rect x="-2" y="-5.5" width="16" height="11" rx="5.5"/></g></symbol>
@@ -37,13 +36,13 @@ exports[`buildSvg > draws cards, rows, icons, group, lines and markers 1`] = `
 <symbol id="i-dot" viewBox="0 0 32 32"><circle cx="16" cy="16" r="8" stroke="none"/></symbol>
 <path id="m-many" d="M0-5L8 0M0 0H8M0 5L8 0"/>
 <path id="m-one" d="M6-5V5"/>
-<filter id="shadow" filterUnits="userSpaceOnUse" x="-76" y="-106" width="712" height="499"><feGaussianBlur stdDeviation="4"/></filter>
+<filter id="shadow" filterUnits="userSpaceOnUse" x="-76" y="-106" width="712" height="499"><feGaussianBlur stdDeviation="6"/></filter>
 </defs>
-<rect class="sm" x="-76" y="-106" width="712" height="499"/>
+<rect class="sl" x="-76" y="-106" width="712" height="499"/>
 <g><rect class="s0" x="-27.5" y="-57.5" width="615" height="186" rx="11.5"/><text class="s1" x="-14" y="-34">Core &amp; &lt;more&gt;</text></g>
 <g fill="none" stroke-width="1.5"><path class="s2" d="M400 56C304 56 256 36 160 36"/><use xlink:href="#m-many" class="s2" transform="translate(400 56) scale(-1 1)"/><use xlink:href="#m-one" class="s2" x="160" y="36"/><path class="s4" d="M160 36C200 36 200 336 160 336"/><use xlink:href="#m-one" class="s3" x="160" y="36"/><use xlink:href="#m-one" class="s3" x="160" y="336"/></g>
-<g filter="url(#shadow)" class="sn"><rect x="0" y="2" width="160" height="63" rx="6"/><rect x="400" y="22" width="160" height="81" rx="6"/><rect x="0" y="302" width="160" height="45" rx="6"/></g>
-<g><g transform="translate(0 0)"><rect class="s6" x="0" y="0" width="160" height="63" rx="6"/><path class="s7" d="M0 13.5V6a6 6 0 0 1 6-6h148a6 6 0 0 1 6 6V13.5z"/><rect class="s8" x="0" y="13.5" width="160" height="13.5"/><path class="s5" d="M8 45H152"/><use xlink:href="#i-note" class="s9" x="141.5" y="8" width="11" height="11"/><text class="sa" x="8" y="17.7">users</text><use xlink:href="#i-key" class="sb" x="8" y="31" width="10" height="10"/><text class="sc" x="152" y="39.6">int</text><text class="sd" x="23" y="40">id</text><text class="sc" x="152" y="57.6">text</text><text class="se" x="23" y="58">name</text><rect class="sf" x=".5" y=".5" width="159" height="62" rx="5.5"/></g><g transform="translate(400 20)"><rect class="s6" x="0" y="0" width="160" height="81" rx="6"/><path class="s7" d="M0 13.5V6a6 6 0 0 1 6-6h148a6 6 0 0 1 6 6V13.5z"/><rect class="s8" x="0" y="13.5" width="160" height="13.5"/><path class="s5" d="M8 45H152M8 63H152"/><text class="sa" x="8" y="17.7">posts</text><use xlink:href="#i-key" class="sb" x="8" y="31" width="10" height="10"/><text class="sc" x="152" y="39.6">int</text><text class="sd" x="23" y="40">id</text><use xlink:href="#i-link" class="sg" x="8" y="49" width="10" height="10"/><text class="sc" x="152" y="57.6">int</text><text class="se" x="23" y="58">user_id</text><use xlink:href="#i-dot" class="sh" x="64" y="51" width="6" height="6"/><text class="sc" x="152" y="75.6">text</text><text class="se" x="23" y="76">body</text><rect class="sf" x=".5" y=".5" width="159" height="80" rx="5.5"/></g><g transform="translate(0 300)"><rect class="s6" x="0" y="0" width="160" height="45" rx="6"/><path class="si" d="M0 27V6a6 6 0 0 1 6-6h148a6 6 0 0 1 6 6V27z"/><use xlink:href="#i-braces" class="sj" x="8" y="8.25" width="10.5" height="10.5"/><text class="sk" x="23" y="17.7">meta</text><text class="sc" x="152" y="39.6">text</text><text class="se" x="23" y="40">k</text><rect class="sl" x=".5" y=".5" width="159" height="44" rx="5.5"/></g></g>
+<g filter="url(#shadow)" class="sm"><rect x="0" y="2" width="160" height="63" rx="8"/><rect x="400" y="22" width="160" height="81" rx="8"/><rect x="0" y="302" width="160" height="45" rx="8"/></g>
+<g><g transform="translate(0 0)"><rect class="s6" x="0" y="0" width="160" height="63" rx="8"/><path class="s7" d="M0 27V8a8 8 0 0 1 8-8h144a8 8 0 0 1 8 8V27z"/><path class="s8" d="M1.76 3A8 8 0 0 1 8 0h144A8 8 0 0 1 158.24 3z"/><path class="s9" d="M0 26.5H160"/><path class="s5" d="M8 45H152"/><use xlink:href="#i-note" class="sa" x="141.5" y="8" width="11" height="11"/><text class="sb" x="8" y="17.7">users</text><use xlink:href="#i-key" class="sc" x="8" y="31" width="10" height="10"/><text class="sd" x="152" y="39.6">int</text><text class="se" x="23" y="40">id</text><text class="sd" x="152" y="57.6">text</text><text class="sf" x="23" y="58">name</text><rect class="s9" x=".5" y=".5" width="159" height="62" rx="7.5"/></g><g transform="translate(400 20)"><rect class="s6" x="0" y="0" width="160" height="81" rx="8"/><path class="s7" d="M0 27V8a8 8 0 0 1 8-8h144a8 8 0 0 1 8 8V27z"/><path class="s8" d="M1.76 3A8 8 0 0 1 8 0h144A8 8 0 0 1 158.24 3z"/><path class="s9" d="M0 26.5H160"/><path class="s5" d="M8 45H152M8 63H152"/><text class="sb" x="8" y="17.7">posts</text><use xlink:href="#i-key" class="sc" x="8" y="31" width="10" height="10"/><text class="sd" x="152" y="39.6">int</text><text class="se" x="23" y="40">id</text><use xlink:href="#i-link" class="sg" x="8" y="49" width="10" height="10"/><text class="sd" x="152" y="57.6">int</text><text class="sf" x="23" y="58">user_id</text><use xlink:href="#i-dot" class="sh" x="64.5" y="51.5" width="5" height="5"/><text class="sd" x="152" y="75.6">text</text><text class="sf" x="23" y="76">body</text><rect class="s9" x=".5" y=".5" width="159" height="80" rx="7.5"/></g><g transform="translate(0 300)"><rect class="s6" x="0" y="0" width="160" height="45" rx="8"/><path class="si" d="M0 27V8a8 8 0 0 1 8-8h144a8 8 0 0 1 8 8V27z"/><path class="s9" d="M0 26.5H160"/><use xlink:href="#i-braces" class="sj" x="8" y="8.25" width="10.5" height="10.5"/><text class="sb" x="23" y="17.7">meta</text><text class="sd" x="152" y="39.6">text</text><text class="sf" x="23" y="40">k</text><rect class="sk" x=".5" y=".5" width="159" height="44" rx="7.5"/></g></g>
 </svg>
 "
 `;

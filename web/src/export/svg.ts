@@ -13,6 +13,7 @@ import {
   EMBED_DASH,
   EMBED_ICON_PX,
   GROUP_FILL,
+  ACCENT_H,
   GROUP_RADIUS,
   GROUP_STROKE,
   GROUP_TITLE_PX,
@@ -39,7 +40,6 @@ import {
   groupBoxes,
   localName,
   mixColor,
-  withAlpha,
 } from "../render/scene";
 import { measureText } from "../render/glyphs";
 import { type Theme, rgba } from "../render/theme";
@@ -65,8 +65,6 @@ const LINE_WIDTH = 1.5;
 const MANY_PATH = "M0-5L8 0M0 0H8M0 5L8 0";
 const ONE_PATH = "M6-5V5";
 /** Share of a header's top half that is lighter (see `buildScene`). */
-const GLOSS_LIGHT = 0.1;
-const GLOSS_DARK = 0.06;
 
 /** Fonts with the fallbacks of other platforms (the canvas draws with the first available of the system stack). */
 const SANS = FONT_FAMILY.replace(/sans-serif$/, '"Helvetica Neue", Arial, sans-serif');
@@ -164,7 +162,6 @@ export function buildSvg(s: DiagramSnapshot, o: SvgOptions): string | null {
   const sizes = slotSizes(s);
   const parent = embedParents(schema);
   const white = rgba("#ffffff");
-  const gloss = theme.dark ? GLOSS_DARK : GLOSS_LIGHT;
 
   const text = (str: string, x: number, y: number, px: number, weight: Weight, color: number, anchor: "start" | "end" | "middle" = "start") => {
     const decl = `font-family:${FAMILY[weight]};font-size:${px}px${weight === 1 ? ";font-weight:600" : ""};${paint("fill", color)}${anchor === "start" ? "" : `;text-anchor:${anchor}`}`;
@@ -214,7 +211,7 @@ export function buildSvg(s: DiagramSnapshot, o: SvgOptions): string | null {
   const badgesBySlot = new Map<number, ReturnType<typeof placeBadges>>();
   if (o.badges) for (const b of placeBadges(s.badges, sizes, atlas)) badgesBySlot.set(b.slot, [...(badgesBySlot.get(b.slot) ?? []), b]);
   const shadowRects = s.tables.length <= SHADOW_MAX_TABLES;
-  const kindColor = rgba(theme.kind);
+  const kindColor = rgba(theme.muted);
   const typeColor = rgba(theme.muted);
   const embeddedColor = rgba(theme.embedded);
   const dotColor = rgba(theme.selection, 0.7);
@@ -237,11 +234,17 @@ export function buildSvg(s: DiagramSnapshot, o: SvgOptions): string | null {
     if (shadowRects) shadows.push(`<rect x="${num(x)}" y="${num(y + SHADOW_DY)}" width="${num(w)}" height="${num(h)}" rx="${RADIUS}"/>`);
 
     out.push(rect(0, 0, w, h, style.fill, RADIUS));
-    // Header: rounded top; non-embeds have a lighter top half (a soft highlight).
-    const top = (height: number, color: number) =>
-      `<path class="${st.cls(paint("fill", color))}" d="M0 ${num(height)}V${RADIUS}a${RADIUS} ${RADIUS} 0 0 1 ${RADIUS}-${RADIUS}h${num(w - 2 * RADIUS)}a${RADIUS} ${RADIUS} 0 0 1 ${RADIUS} ${RADIUS}V${num(height)}z"/>`;
-    if (embed) out.push(top(HEADER, style.head));
-    else out.push(top(mid, mixColor(style.head, white, gloss)), rect(0, mid, w, mid, style.head));
+    // Header: one rounded-top shape, a hairline under it and (non-embeds) the accent strip clipped by the corners.
+    out.push(
+      `<path class="${st.cls(paint("fill", style.head))}" d="M0 ${HEADER}V${RADIUS}a${RADIUS} ${RADIUS} 0 0 1 ${RADIUS}-${RADIUS}h${num(w - 2 * RADIUS)}a${RADIUS} ${RADIUS} 0 0 1 ${RADIUS} ${RADIUS}V${HEADER}z"/>`,
+    );
+    if (style.accent !== null) {
+      const ax = RADIUS - Math.sqrt(RADIUS * RADIUS - (RADIUS - ACCENT_H) ** 2);
+      out.push(
+        `<path class="${st.cls(paint("fill", style.accent))}" d="M${num(ax)} ${ACCENT_H}A${RADIUS} ${RADIUS} 0 0 1 ${RADIUS} 0h${num(w - 2 * RADIUS)}A${RADIUS} ${RADIUS} 0 0 1 ${num(w - ax)} ${ACCENT_H}z"/>`,
+      );
+    }
+    out.push(`<path class="${st.cls(`fill:none;${paint("stroke", rgba(theme.border))};stroke-width:1`)}" d="M0 ${HEADER - 0.5}H${num(w)}"/>`);
     if (t.columns.length > 1) {
       let d = "";
       for (let i = 1; i < t.columns.length; i++) d += `M${PAD} ${HEADER + i * ROW}H${num(w - PAD)}`;
@@ -256,7 +259,7 @@ export function buildSvg(s: DiagramSnapshot, o: SvgOptions): string | null {
     }
     let right = w - PAD;
     if (t.note) {
-      out.push(icon(ICON_BUBBLE, w - PAD - 5 - BUBBLE_PX / 2, mid - BUBBLE_PX / 2, BUBBLE_PX, withAlpha(style.titleColor, 0.7)));
+      out.push(icon(ICON_BUBBLE, w - PAD - 5 - BUBBLE_PX / 2, mid - BUBBLE_PX / 2, BUBBLE_PX, typeColor));
       right -= NOTE_W;
     }
     let titleMax = right - titleX;
@@ -269,7 +272,7 @@ export function buildSvg(s: DiagramSnapshot, o: SvgOptions): string | null {
     }
     if (mark) {
       const tag = MARK_TEXT[mark.mark]!;
-      out.push(text(tag, right, mid + BASE.kind, KIND_PX, 1, style.titleColor, "end"));
+      out.push(text(tag, right, mid + BASE.kind, KIND_PX, 1, rgba(theme.diff[mark.mark]), "end"));
       titleMax -= measureText(atlas, tag, KIND_PX, 1) + PAD;
     }
     out.push(text(fitText(atlas, localName(t), titleMax, TITLE_PX, 1).text, titleX, mid + BASE.title, TITLE_PX, 1, style.titleColor));

@@ -18,6 +18,7 @@ import {
   NO_SLOT,
   PAD,
   RECT_DASHED,
+  RECT_ACCENT,
   RECT_ROWS,
   RECT_SHADOW,
   RECT_WORDS,
@@ -26,7 +27,6 @@ import {
   buildLines,
   buildScene,
   columnIcon,
-  headerTextColor,
   measureTables,
 } from "./scene";
 import type { Highlights } from "./highlights";
@@ -118,12 +118,12 @@ describe("buildScene", () => {
     expect([HEADER, ROW, PAD, ICON_COL]).toEqual([27, 18, 8, 15]);
   });
 
-  it("keeps slot ranges monotonic: body, two header rects, hairlines (2+ columns), outline per table", () => {
+  it("keeps slot ranges monotonic: card, hairlines (2+ columns), outline per table", () => {
     const sc = buildScene(small, slots, sizes, atlas, light);
     expect(sc.rectStart.length).toBe(4);
     expect(sc.glyphStart.length).toBe(4);
     for (let s = 0; s < 3; s++) {
-      expect(sc.rectStart[s + 1]! - sc.rectStart[s]!).toBe([5, 5, 4][s]!);
+      expect(sc.rectStart[s + 1]! - sc.rectStart[s]!).toBe([3, 3, 2][s]!);
       expect(sc.glyphStart[s + 1]!).toBeGreaterThanOrEqual(sc.glyphStart[s]!);
     }
     expect(sc.rectStart[0]).toBe(0);
@@ -220,12 +220,14 @@ describe("card style", () => {
     expect(flags(outlineOf(0))).toBe(0);
     expect(flags(outlineOf(1))).toBe(RECT_DASHED);
     // The embed inherits the color of the table that embeds it: a 20% tint over the card for the header.
-    const head = sc.rectStart[1]! + 1;
-    expect(sc.rects.u32[head * RECT_WORDS + 4]).not.toBe(rgba("#3e63dd"));
+    const head = sc.rectStart[1]!;
+    expect(sc.rects.u32[head * RECT_WORDS + 5]).not.toBe(rgba("#3e63dd")); // the header fill rides in the stroke slot
+    expect(flags(head) & RECT_ACCENT).toBe(0); // embeds have no accent strip
+    expect(flags(sc.rectStart[0]!) & RECT_ACCENT).toBe(RECT_ACCENT);
     expect(sc.rects.u32[(outlineOf(1)) * RECT_WORDS + 5]! & 0xffffff).toBe(rgba("#3e63dd") & 0xffffff);
     // Hairlines only where rows are separated, one rect for all of them.
-    expect(flags(sc.rectStart[1]! + 3)).toBe(RECT_ROWS);
-    expect(flags(sc.rectStart[0]! + 3)).toBe(0); // one column: no hairline rect
+    expect(flags(sc.rectStart[1]! + 1)).toBe(RECT_ROWS);
+    expect(flags(sc.rectStart[0]! + 1)).toBe(0); // one column: no hairline rect
   });
 
   it("puts one shadow per slot in its own layer", () => {
@@ -234,12 +236,6 @@ describe("card style", () => {
     for (let s = 0; s < 3; s++) expect(sc.shadows.u32[s * RECT_WORDS + 9]).toBe(RECT_SHADOW);
     expect(sc.shadows.u32[7]).toBe(0); // slot of the first shadow
     expect(sc.shadows.u32[4]! >>> 24).toBe(Math.round(light.shadow * 255));
-  });
-
-  it("uses dark text on light headers and white on dark ones", () => {
-    expect(headerTextColor(rgba("#ffffff"))).toBe(rgba("#1a1a1a", 0.92));
-    expect(headerTextColor(rgba("#3e63dd"))).toBe(rgba("#ffffff"));
-    expect(headerTextColor(rgba(light.header.postgres))).toBe(rgba("#ffffff")); // the neutral default
   });
 
   it("lightens nullable names and marks columns with a note", () => {
@@ -336,9 +332,9 @@ describe("highlights", () => {
   });
 
   it("adds a band and an edge for a changed column and a tag glyph per marked header", () => {
-    expect(marked.rectStart[1]! - marked.rectStart[0]!).toBe(5 + 2);
-    expect(marked.rectStart[2]! - marked.rectStart[1]!).toBe(4);
-    const band = marked.rectStart[0]! + 4; // after body, header x2, hairlines
+    expect(marked.rectStart[1]! - marked.rectStart[0]!).toBe(3 + 2);
+    expect(marked.rectStart[2]! - marked.rectStart[1]!).toBe(2);
+    const band = marked.rectStart[0]! + 2; // after the card and hairlines
     expect(u32(marked, band, 4) & 0xffffff).toBe(rgba(light.diff.modified) & 0xffffff);
     expect(marked.rects.f32[band * RECT_WORDS + 1]).toBe(HEADER + ROW); // the second row, "name"
     expect(marked.glyphs.count - plain.glyphs.count).toBe("changed".length + "new".length + "removed".length);

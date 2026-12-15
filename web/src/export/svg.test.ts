@@ -153,10 +153,10 @@ describe("buildSvg", () => {
   it("supports the transparent background and the dark theme", () => {
     const transparent = buildSvg(snap(), { ...opts, transparent: true })!;
     const solid = buildSvg(snap(), opts)!;
-    expect(solid).toContain("fill:#f4f5f7");
-    expect(transparent).not.toContain("fill:#f4f5f7");
+    expect(solid).toContain("fill:#eef1f5");
+    expect(transparent).not.toContain("fill:#eef1f5");
     const night = buildSvg(snap(), { ...opts, theme: dark })!;
-    expect(night).toContain("fill:#15171c");
+    expect(night).toContain("fill:#12151b");
     expect(night).toContain("fill-opacity:0.45"); // the card shadow
   });
 

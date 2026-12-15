@@ -2,7 +2,7 @@
 // (one texel per slot), so moving or selecting a table is a single texel upload.
 
 import { SDF_SIZE, type GlyphAtlas } from "./glyphs";
-import { EMBED_DASH, FAR_ZOOM, GLYPH_WORDS, type Instances, LABEL_WORDS, LINE_WORDS, RECT_WORDS, ROW, SHADOW_SIGMA, type Scene } from "./scene";
+import { ACCENT_H, EMBED_DASH, FAR_ZOOM, HEADER, SHADOW_DY, GLYPH_WORDS, type Instances, LABEL_WORDS, LINE_WORDS, RECT_WORDS, ROW, SHADOW_SIGMA, type Scene } from "./scene";
 import { LOOP_LIFT, MIN_OFFSET, OFFSET_K, SIDE_GAP } from "./lineGeometry";
 import { type Theme, rgbaFloat } from "./theme";
 
@@ -196,16 +196,19 @@ in vec4 a_stroke;
 in float a_radius;
 in uint a_slot;
 in vec4 a_tint;
-in uint a_flags;     // 1 shadow, 2 dashed stroke, 4 row hairlines
+in uint a_flags;     // 1 shadow, 2 dashed stroke, 4 row hairlines, 16 card, 32 card accent strip
 uniform float u_farZoom;
 uniform vec4 u_selection;
+uniform vec4 u_border;
 out vec2 v_p;
 out vec2 v_half;
 out float v_radius;
 out vec4 v_fill;
 out vec4 v_stroke;
-out float v_strokeWidth;
 out float v_sigma;      // shadow: blur sigma in CSS px
+out vec4 v_accent;      // card: accent strip color
+out vec4 v_line;        // card: hairline under the header
+out vec4 v_sel;         // selection ring color
 flat out uint v_flags;
 void main() {
   vec4 t = tableData(a_slot);
@@ -215,8 +218,9 @@ void main() {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     return;
   }
-  bool selected = t.z > 0.5 && t.z < 1.5 && a_stroke.a > 0.0;
-  float pad = shadow ? ${(3 * SHADOW_SIGMA).toFixed(1)} : 3.0 / zoom;   // room for the stroke, antialiasing or blur, world units
+  bool card = (a_flags & 16u) != 0u;
+  bool selected = t.z > 0.5 && t.z < 1.5 && a_stroke.a > 0.0 && !card && !shadow;
+  float pad = shadow ? ${(3 * SHADOW_SIGMA).toFixed(1)} : (selected ? 16.0 : 3.0) / zoom;   // room for the stroke, antialiasing or blur, world units
   vec2 size = a_rect.zw;
   vec2 local = -pad + a_corner * (size + 2.0 * pad);
   gl_Position = clip(a_rect.xy + t.xy + local);
@@ -226,9 +230,10 @@ void main() {
   float dim = dimOf(a_slot, t);
   vec3 fillRgb = zoom < u_farZoom ? mix(a_fill.rgb, a_tint.rgb, a_tint.a) : a_fill.rgb;
   v_fill = vec4(fillRgb * a_fill.a, a_fill.a) * dim;
-  vec4 stroke = selected ? u_selection : a_stroke;
-  v_stroke = vec4(stroke.rgb * stroke.a, stroke.a) * dim;
-  v_strokeWidth = selected ? 2.0 : 1.0;
+  v_stroke = vec4(a_stroke.rgb * a_stroke.a, a_stroke.a) * dim;
+  v_accent = vec4(a_tint.rgb, 1.0) * dim;
+  v_line = vec4(u_border.rgb * u_border.a, u_border.a) * dim;
+  v_sel = vec4(u_selection.rgb * u_selection.a, u_selection.a) * dim;
   v_sigma = ${SHADOW_SIGMA.toFixed(1)} * zoom;
   v_flags = a_flags | (selected ? 8u : 0u);
 }`;
@@ -242,8 +247,10 @@ in vec2 v_half;
 in float v_radius;
 in vec4 v_fill;
 in vec4 v_stroke;
-in float v_strokeWidth;
 in float v_sigma;
+in vec4 v_accent;
+in vec4 v_line;
+in vec4 v_sel;
 flat in uint v_flags;
 out vec4 color;
 float roundedBox(vec2 p, vec2 hs, float r) {
@@ -257,16 +264,37 @@ void main() {
   if ((v_flags & 1u) != 0u) {
     // Soft shadow: a blurred edge (gaussian blur of a straight edge), hidden under the card itself.
     float a = 1.0 - smoothstep(-2.0 * v_sigma, 2.0 * v_sigma, d);
-    float dCard = roundedBox(v_p + vec2(0.0, ${(2).toFixed(1)} * zoom), v_half, v_radius);
+    float dCard = roundedBox(v_p + vec2(0.0, ${SHADOW_DY.toFixed(1)} * zoom), v_half, v_radius);
     a *= clamp(dCard / px + 1.5, 0.0, 1.0);
     color = v_fill * a;
     if (color.a <= 0.0) discard;
     return;
   }
   float outer = clamp(0.5 - d / px, 0.0, 1.0);
-  float inner = v_stroke.a > 0.0 ? clamp(0.5 - (d + v_strokeWidth) / px, 0.0, 1.0) : outer;
+  if ((v_flags & 16u) != 0u) {
+    // Card: body, header, accent strip and the hairline under the header, all inside one SDF (no seams).
+    vec4 c = v_fill;
+    if (zoom >= u_farZoom) {
+      float yy = v_p.y + v_half.y;   // CSS pixels from the card's top
+      c = mix(c, v_stroke, clamp(0.5 + (${HEADER.toFixed(1)} * zoom - yy) / px, 0.0, 1.0));
+      float lc = ${HEADER.toFixed(1)} * zoom - 0.5 * px;
+      c = mix(c, v_line, clamp(0.5 + (0.5 * px - abs(yy - lc)) / px, 0.0, 1.0) * v_line.a);
+      if ((v_flags & 32u) != 0u) c = mix(c, v_accent, clamp(0.5 + (${ACCENT_H.toFixed(1)} * zoom - yy) / px, 0.0, 1.0));
+    }
+    color = c * outer;
+    if (color.a <= 0.0) discard;
+    return;
+  }
+  float inner = v_stroke.a > 0.0 ? clamp(0.5 - (d + px) / px, 0.0, 1.0) : outer;
   float ring = outer - inner;
-  if ((v_flags & 2u) != 0u && (v_flags & 8u) == 0u) {
+  float selA = 0.0;
+  if ((v_flags & 8u) != 0u) {
+    // Selection: a 2 px ring 1 px outside the border, and a faint glow around it.
+    float r1 = clamp(0.5 - (d - 3.0) / px, 0.0, 1.0) - clamp(0.5 - (d - 1.0) / px, 0.0, 1.0);
+    float glow = 0.22 * exp(-max(d - 3.0, 0.0) / 4.0) * (1.0 - clamp(0.5 - (d - 3.0) / px, 0.0, 1.0)) * clamp(0.5 + d / px, 0.0, 1.0);
+    selA = r1 + glow;
+  }
+  if ((v_flags & 2u) != 0u) {
     // Dashed border: the dash pattern runs along the edge nearest to the pixel (world units).
     vec2 q = abs(v_p) - v_half;
     float along = (q.x > q.y ? v_p.y : v_p.x) / zoom;
@@ -287,7 +315,7 @@ void main() {
     float line = clamp((0.5 - dd) * zoom / px + 0.5, 0.0, 1.0);
     fillA *= ly < ${(ROW / 2).toFixed(1)} || zoom < u_farZoom ? 0.0 : line;
   }
-  color = v_fill * fillA + v_stroke * ring;
+  color = v_fill * fillA + v_stroke * ring + v_sel * selA;
   if (color.a <= 0.0) discard;
 }`;
 
@@ -582,6 +610,7 @@ export class Renderer {
     if (layer.kind === "rect") {
       gl.uniform1f(p.uniforms.u_farZoom!, FAR_ZOOM);
       gl.uniform4f(p.uniforms.u_selection!, ...rgbaFloat(this.theme.selection));
+      gl.uniform4f(p.uniforms.u_border!, ...rgbaFloat(this.theme.border));
     }
     if (layer.kind === "glyph" || layer.kind === "label") {
       gl.activeTexture(gl.TEXTURE1);

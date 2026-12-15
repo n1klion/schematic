@@ -6,8 +6,8 @@ import { ICON_BRACES, ICON_BUBBLE, ICON_DOT, ICON_KEY, ICON_LAYERS, ICON_LINK, t
 import type { Highlights, TableHighlight } from "./highlights";
 import { type Theme, rgba } from "./theme";
 
-// Card geometry and fonts are ported from MongoGram's `Metrics` (Theme.swift: header 27, row 18, padding 8, icon
-// column 15, radius 6; fonts 12 semibold / 11 / 10 monospaced). Every consumer (layout, hit-testing, line ports,
+// Card geometry: header 27, row 18, padding 8, icon column 15, radius 8; fonts 12 semibold / 11 / 10 monospaced.
+// Every consumer (layout, hit-testing, line ports,
 // badges) reads these constants.
 export const HEADER = 27;
 export const ROW = 18;
@@ -20,20 +20,22 @@ export const TYPE_PX = 10;
 export const KIND_PX = 9;
 const MIN_W = 160;
 const MAX_W = 420;
-export const RADIUS = 6;
+export const RADIUS = 8;
+/** Height of the solid accent strip at the top of a card, world units. */
+export const ACCENT_H = 3;
 /** Baseline offsets: header texts from the header's middle, row texts from the row's middle. */
 export const BASE = { title: 4.2, kind: 3.2, name: 4, type: 3.6 };
 /** Icon boxes (square, top-left anchored): in a row, and the `{}` before an embed's title. */
 export const ICON_PX = 10;
 export const EMBED_ICON_PX = 10.5;
 export const BUBBLE_PX = 11;
-export const DOT_PX = 6;
+export const DOT_PX = 5;
 /** Room for the comment icon at the right of a header. */
 export const NOTE_W = 18;
-/** Shadow offset in world units (MongoGram: radius 8, offset (0, 2)). */
+/** Shadow offset in world units. */
 export const SHADOW_DY = 2;
-/** Gaussian sigma of the card shadow, world units (half the Core Animation radius). */
-export const SHADOW_SIGMA = 4;
+/** Gaussian sigma of the card shadow, world units. */
+export const SHADOW_SIGMA = 6;
 export const EMBED_DASH: [number, number] = [4, 3];
 /** `slot` value for instances in world coordinates (not attached to a table). */
 export const NO_SLOT = 0xffffffff;
@@ -41,7 +43,7 @@ export const NO_SLOT = 0xffffffff;
 /** Zoom below which the diagram switches to the far level of detail (row text is ~4 px here). */
 export const FAR_ZOOM = 0.35;
 /** Share of the tint color mixed into a card body at far zoom. */
-export const FAR_TINT = 0.25;
+export const FAR_TINT = 0.4;
 /** Far-zoom table titles are enlarged up to this share of the card width. */
 const FAR_TITLE_FILL = 0.9;
 const FAR_TITLE_MIN_PX = 11;
@@ -51,7 +53,7 @@ const GROUP_TITLE_MAX_K = 40;
 
 /** Rect instance (40 bytes): x y w h f32 @0 | fill rgba8 @16 | stroke rgba8 @20 | radius f32 @24 | slot u32 @28 |
  * tint rgba8 @32 | flags u32 @36 (`RECT_*`). Tint rgb is mixed into the fill at far zoom by the tint alpha (0 = no
- * tint). */
+ * tint). With `RECT_CARD` the stroke is the header fill, and the tint rgb is also the accent strip color. */
 export const RECT_WORDS = 10;
 /** A soft drop shadow of the rect (`fill` is the shadow color; the rect itself is not drawn). */
 export const RECT_SHADOW = 1;
@@ -59,6 +61,10 @@ export const RECT_SHADOW = 1;
 export const RECT_DASHED = 2;
 /** Hairlines between rows: the rect covers the rows, the fill is the divider color. */
 export const RECT_ROWS = 4;
+/** A card body: the fill below the header, the "stroke" color in the header (HEADER high), and the hairline under it. */
+export const RECT_CARD = 16;
+/** With `RECT_CARD`: a solid strip of the tint color (`ACCENT_H` high) at the top, clipped by the card's corners. */
+export const RECT_ACCENT = 32;
 /** Glyph instance (28 bytes): x y scale f32 @0 | atlas u v w h u16 @12 | color rgba8 @20 | slot u32 @24. */
 export const GLYPH_WORDS = 7;
 /**
@@ -332,12 +338,6 @@ export function headerColor(schema: Schema, t: Table, theme: Theme): number {
   return rgba(theme.header[t.kind === "table" || t.kind === "collection" ? engine : t.kind]);
 }
 
-/** Header text: dark on light header colors, white otherwise (MongoGram `headerTextColor`: luminance > 0.62). */
-export function headerTextColor(header: number): number {
-  const lum = (0.2126 * (header & 255) + 0.7152 * ((header >>> 8) & 255) + 0.0722 * ((header >>> 16) & 255)) / 255;
-  return lum > 0.62 ? rgba("#1a1a1a", 0.92) : rgba("#ffffff");
-}
-
 /**
  * The color of an embed: its own, else the one of its nearest colored (or non-embed) ancestor through embedding
  * refs, else the neutral default (MongoGram `SceneStyle`).
@@ -353,14 +353,18 @@ function embedColor(schema: Schema, ti: number, parent: Map<number, number>, the
   return headerColor(schema, own, theme);
 }
 
-/** The colors of one card: header, body, outline, far-zoom tint and text. Shared by the canvas scene and the SVG export. */
+/** The colors of one card. Shared by the canvas scene and the SVG export. */
 export interface CardStyle {
-  /** The table's own color (an embed's header is a light tint of it). */
+  /** The accent: the table's own color (a neutral slate for a plain table). */
   base: number;
+  /** Header background: the card color with a share of `base` mixed in. */
   head: number;
   fill: number;
   stroke: number;
+  /** Far-zoom tint (rgb = `base`, or the mark color). */
   tint: number;
+  /** The accent strip color; null for embeds (no strip). */
+  accent: number | null;
   rowName: number;
   rowNullable: number;
   titleColor: number;
@@ -375,24 +379,25 @@ export function cardStyle(schema: Schema, ti: number, parent: Map<number, number
   const nullableColor = rgba(theme.text, 0.78);
   const typeColor = rgba(theme.muted);
   const base = embed ? embedColor(schema, ti, parent, theme) : headerColor(schema, t, theme);
-  // Embeds get a light tint of their color instead of a solid header.
-  let head = embed ? mixColor(card, base, theme.dark ? 0.3 : 0.2) : base;
+  const neutral = !t.color && (embed || t.kind === "table" || t.kind === "collection");
+  let head = mixColor(card, base, embed ? (theme.dark ? 0.3 : 0.2) : neutral ? theme.headNeutral : theme.headTint);
   let fill = card;
   let stroke = embed ? withAlpha(base, 0.65) : border;
-  let tint = withAlpha(embed ? head : base, FAR_TINT);
+  let tint = withAlpha(base, FAR_TINT);
+  let accent: number | null = embed ? null : base;
   let rowName = nameColor;
   let rowNullable = nullableColor;
+  let titleColor = nameColor;
   if (mark) {
     const mc = rgba(theme.diff[mark.mark]);
     fill = mixColor(card, mc, MARK_FILL);
     stroke = mc;
     tint = withAlpha(mc, MARK_TINT);
-    if (mark.mark === "removed") {
-      head = mixColor(head, mc, 0.6);
-      rowName = rowNullable = typeColor;
-    }
+    if (accent !== null) accent = mc;
+    head = mixColor(head, mc, mark.mark === "removed" ? 0.3 : 0.18);
+    if (mark.mark === "removed") rowName = rowNullable = titleColor = typeColor;
   }
-  return { base, head, fill, stroke, tint, rowName, rowNullable, titleColor: embed ? nameColor : headerTextColor(head) };
+  return { base, head, fill, stroke, tint, accent, rowName, rowNullable, titleColor };
 }
 
 /** Parent table of every embedded table (through embedding refs). */
@@ -407,8 +412,9 @@ export function embedParents(schema: Schema): Map<number, number> {
  * ("new", "changed", "removed") sits in the header, changed columns get a colored row band, and the far-zoom tint
  * uses the mark color. Removed tables are drawn dimmed. Unmarked tables are drawn as usual.
  *
- * Per table, in this order (the shadow is in its own layer): body, header (two rects: a lighter top half), hairlines (one rect, patterned
- * in the shader), diff bands, outline (the border, dashed for embeds; the shader turns it into the selection ring).
+ * Per table, in this order (the shadow is in its own layer): the card (one rect: body, header tint, accent strip and
+ * the hairline under the header, all done by the shader), row hairlines (one rect, patterned in the shader), diff
+ * bands, outline (the border, dashed for embeds; the shader adds the selection ring).
  */
 export function buildScene(
   schema: Schema,
@@ -431,7 +437,7 @@ export function buildScene(
   const rectStart = new Uint32Array(n + 1);
   const glyphStart = new Uint32Array(n + 1);
   const labelStart = new Uint32Array(n + 1);
-  const kindColor = rgba(theme.kind);
+  const kindColor = rgba(theme.muted);
   const typeColor = rgba(theme.muted);
   const embeddedColor = rgba(theme.embedded);
   const dotColor = rgba(theme.selection, 0.7);
@@ -440,7 +446,6 @@ export function buildScene(
   const pkColor = rgba(theme.pk);
   const fkColor = rgba(theme.fk);
   const farColor = rgba(theme.text);
-  const gloss = theme.dark ? 0.06 : 0.1;
   const white = rgba("#ffffff");
   const none = 0;
   const parent = embedParents(schema);
@@ -458,13 +463,12 @@ export function buildScene(
     labelStart[s] = b.labels.count;
 
     const mark = highlights?.get(t.id);
-    const { base, head, fill, stroke, tint, rowName, rowNullable, titleColor } = cardStyle(schema, ti, parent, theme, mark);
+    const { base, head, fill, stroke, tint, accent, rowName, rowNullable, titleColor } = cardStyle(schema, ti, parent, theme, mark);
 
     sb.rect(0, SHADOW_DY, w, h, shadowColor, none, RADIUS, s, 0, RECT_SHADOW);
-    b.rect(0, 0, w, h, fill, none, RADIUS, s, tint);
-    // The header is a lighter top half over the plain bottom half: a soft highlight gives it some depth.
-    b.rect(0, 0, w, HEADER / 2, embed ? head : mixColor(head, white, gloss), none, RADIUS, s);
-    b.rect(0, HEADER / 2, w, HEADER / 2, head, none, 0, s);
+    // One card rect: the shader paints the header (`head`, in the stroke slot), the accent strip (tint rgb) and the
+    // hairline under the header, all from the card's own SDF.
+    b.rect(0, 0, w, h, fill, head, RADIUS, s, tint, RECT_CARD | (accent !== null ? RECT_ACCENT : 0));
     if (t.columns.length > 1) b.rect(PAD, HEADER, w - 2 * PAD, ROW * t.columns.length, dividerColor, none, 0, s, 0, RECT_ROWS);
 
     const mid = HEADER / 2;
@@ -476,7 +480,7 @@ export function buildScene(
     }
     let right = w - PAD;
     if (t.note) {
-      b.text(String.fromCodePoint(ICON_BUBBLE), w - PAD - 5 - BUBBLE_PX / 2, mid - BUBBLE_PX / 2, BUBBLE_PX, 0, withAlpha(titleColor, 0.7), s);
+      b.text(String.fromCodePoint(ICON_BUBBLE), w - PAD - 5 - BUBBLE_PX / 2, mid - BUBBLE_PX / 2, BUBBLE_PX, 0, typeColor, s);
       right -= NOTE_W;
     }
     let titleMax = right - titleX;
@@ -491,7 +495,7 @@ export function buildScene(
     if (mark) {
       const tag = MARK_TEXT[mark.mark]!;
       const tw = measureText(atlas, tag, KIND_PX, 1);
-      b.text(tag, right - tw, mid + BASE.kind, KIND_PX, 1, titleColor, s);
+      b.text(tag, right - tw, mid + BASE.kind, KIND_PX, 1, rgba(theme.diff[mark.mark]), s);
       titleMax -= tw + PAD;
     }
     b.text(b.fit(localName(t), titleMax, TITLE_PX, 1), titleX, mid + BASE.title, TITLE_PX, 1, titleColor, s);
