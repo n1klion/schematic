@@ -1,4 +1,5 @@
 mod auth;
+mod comments;
 mod files;
 mod health;
 mod members;
@@ -24,6 +25,7 @@ pub fn api() -> Router<AppState> {
         .nest("/projects", projects::routes())
         .nest("/projects/{id}/files", files::routes())
         .nest("/projects/{id}/revisions", revisions::routes())
+        .nest("/projects/{id}/comments", comments::routes())
         .nest("/projects/{id}/members", members::routes())
         .nest("/projects/{id}/share-links", share::link_routes())
         .nest("/share", share::routes())
@@ -65,6 +67,14 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/projects/{id}/revisions/{number}/file"),
     ("get", "/api/projects/{id}/revisions/{number}/diff"),
     ("post", "/api/projects/{id}/revisions/{number}/restore"),
+    ("get", "/api/projects/{id}/comments"),
+    ("post", "/api/projects/{id}/comments"),
+    ("get", "/api/projects/{id}/comments/counts"),
+    ("post", "/api/projects/{id}/comments/{thread_id}/replies"),
+    ("patch", "/api/projects/{id}/comments/{thread_id}/{comment_id}"),
+    ("delete", "/api/projects/{id}/comments/{thread_id}/{comment_id}"),
+    ("post", "/api/projects/{id}/comments/{thread_id}/resolve"),
+    ("post", "/api/projects/{id}/comments/{thread_id}/reopen"),
     ("get", "/api/projects/{id}/members"),
     ("post", "/api/projects/{id}/members"),
     ("patch", "/api/projects/{id}/members/{user_id}"),

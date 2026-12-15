@@ -36,6 +36,10 @@
       "description": "Published revisions"
     },
     {
+      "name": "comments",
+      "description": "Comment threads on tables and columns"
+    },
+    {
       "name": "members",
       "description": "Project members"
     },
@@ -1071,6 +1075,449 @@
         }
       }
     },
+    "/api/projects/{id}/comments": {
+      "get": {
+        "operationId": "listComments",
+        "summary": "List comment threads, newest activity first",
+        "tags": [
+          "comments"
+        ],
+        "description": "Needs the viewer role. Orphaned threads (deleted file, table or column) are listed too; see `anchor_status`.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "name": "file_id",
+            "in": "query",
+            "required": false,
+            "description": "Only threads of this file",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "open",
+                "resolved",
+                "all"
+              ],
+              "default": "open"
+            }
+          },
+          {
+            "name": "anchor_status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/AnchorStatus"
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "shareToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Threads",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CommentThread"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createCommentThread",
+        "summary": "Start a thread on a table or a column",
+        "tags": [
+          "comments"
+        ],
+        "description": "Needs the commenter role (anonymous share-link callers are capped at viewer). `table` is a table id or an unambiguous table name; it and `column` must exist in the file's current draft, else 400.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateThreadRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "shareToken": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "The new thread",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentThread"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/projects/{id}/comments/counts": {
+      "get": {
+        "operationId": "countComments",
+        "summary": "Open threads per anchor",
+        "tags": [
+          "comments"
+        ],
+        "description": "Needs the viewer role. For canvas markers; counts are not checked against the file text, so an anchor may no longer exist.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "name": "file_id",
+            "in": "query",
+            "required": false,
+            "description": "Only threads of this file",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "shareToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Counts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CommentCount"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/projects/{id}/comments/{thread_id}/replies": {
+      "post": {
+        "operationId": "replyToThread",
+        "summary": "Reply to a thread",
+        "tags": [
+          "comments"
+        ],
+        "description": "Needs the commenter role. Works on resolved threads and does not reopen them.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/ThreadId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommentBodyRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "shareToken": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "The new comment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Comment"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/projects/{id}/comments/{thread_id}/{comment_id}": {
+      "patch": {
+        "operationId": "editComment",
+        "summary": "Edit a comment",
+        "tags": [
+          "comments"
+        ],
+        "description": "Needs the commenter role and being the comment's author.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/ThreadId"
+          },
+          {
+            "$ref": "#/components/parameters/CommentId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommentBodyRequest"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "shareToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The comment with `edited_at`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Comment"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteComment",
+        "summary": "Delete a comment",
+        "tags": [
+          "comments"
+        ],
+        "description": "The author (commenter role) or an editor. The comment is soft-deleted: it stays in the thread with `deleted: true` and no body. When no live comment is left the thread is deleted.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/ThreadId"
+          },
+          {
+            "$ref": "#/components/parameters/CommentId"
+          }
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "shareToken": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/projects/{id}/comments/{thread_id}/resolve": {
+      "post": {
+        "operationId": "resolveThread",
+        "summary": "Resolve a thread",
+        "tags": [
+          "comments"
+        ],
+        "description": "Needs the thread's creator (commenter role) or an editor. Resolving a resolved thread changes nothing.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/ThreadId"
+          }
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "shareToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The thread",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentThread"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/projects/{id}/comments/{thread_id}/reopen": {
+      "post": {
+        "operationId": "reopenThread",
+        "summary": "Reopen a resolved thread",
+        "tags": [
+          "comments"
+        ],
+        "description": "Same permissions as resolving.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/ThreadId"
+          }
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "shareToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The thread",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentThread"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
     "/api/projects/{id}/members": {
       "get": {
         "operationId": "listMembers",
@@ -1541,6 +1988,26 @@
         "description": "Share link token",
         "schema": {
           "type": "string"
+        }
+      },
+      "ThreadId": {
+        "name": "thread_id",
+        "in": "path",
+        "required": true,
+        "description": "Comment thread id",
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "CommentId": {
+        "name": "comment_id",
+        "in": "path",
+        "required": true,
+        "description": "Comment id",
+        "schema": {
+          "type": "string",
+          "format": "uuid"
         }
       }
     },
@@ -2721,6 +3188,261 @@
         "additionalProperties": false,
         "required": [
           "message"
+        ]
+      },
+      "AnchorStatus": {
+        "type": "string",
+        "enum": [
+          "ok",
+          "missing_column",
+          "missing_table",
+          "missing_file"
+        ],
+        "description": "Computed on every read against the file's current draft: `missing_file` when the file was deleted, `missing_table` / `missing_column` when the anchor is gone from its text. Renames are followed on save, so they never cause these."
+      },
+      "Comment": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "author": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CommentUser"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "null for a deleted comment"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "edited_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "deleted": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "author",
+          "body",
+          "created_at",
+          "edited_at",
+          "deleted"
+        ]
+      },
+      "CommentUser": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name"
+        ],
+        "description": "Users that were deleted show as null where this object is expected"
+      },
+      "CommentThread": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "file_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "null after the file was deleted"
+          },
+          "file_path": {
+            "type": "string",
+            "description": "Follows file renames; kept after the file is deleted"
+          },
+          "anchor": {
+            "type": "object",
+            "properties": {
+              "table": {
+                "type": "string",
+                "description": "Table id, e.g. `db.users`"
+              },
+              "column": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "null: the thread is about the table itself"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "table",
+              "column"
+            ]
+          },
+          "anchor_status": {
+            "$ref": "#/components/schemas/AnchorStatus"
+          },
+          "created_by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CommentUser"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "resolved_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "resolved_by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CommentUser"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "comments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Comment"
+            },
+            "description": "Oldest first, deleted ones included"
+          },
+          "last_activity_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "file_id",
+          "file_path",
+          "anchor",
+          "anchor_status",
+          "created_by",
+          "created_at",
+          "resolved_at",
+          "resolved_by",
+          "comments",
+          "last_activity_at"
+        ]
+      },
+      "CommentCount": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "table": {
+            "type": "string"
+          },
+          "column": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "open": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "file_id",
+          "table",
+          "column",
+          "open"
+        ]
+      },
+      "CreateThreadRequest": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "table": {
+            "type": "string"
+          },
+          "column": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 10000,
+            "description": "Trimmed"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "file_id",
+          "table",
+          "body"
+        ]
+      },
+      "CommentBodyRequest": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 10000,
+            "description": "Trimmed"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "body"
         ]
       }
     }

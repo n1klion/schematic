@@ -45,6 +45,8 @@ async fn every_documented_route_is_served(db: PgPool) {
         let path = template
             .replace("{id}", id)
             .replace("{file_id}", id)
+            .replace("{thread_id}", id)
+            .replace("{comment_id}", id)
             .replace("{user_id}", id)
             .replace("{link_id}", id)
             .replace("{number}", "1")

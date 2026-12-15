@@ -18,6 +18,7 @@ use crate::AppState;
 use crate::access::{Role, project_access};
 use crate::auth::MaybeUser;
 use crate::error::ApiError;
+use crate::events::{Event, emit};
 use crate::extract::{J, P, Q, ShareToken};
 
 const DEFAULT_LIMIT: i64 = 50;
@@ -176,6 +177,11 @@ async fn publish(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
+    emit(
+        &state,
+        Event::RevisionPublished { project_id: id, revision_id, number, author_id: user.as_ref().map(|u| u.id) },
+    )
+    .await;
     let row = revision_row(&state.db, id, number).await?;
     Ok((StatusCode::CREATED, Json(row.to_json())))
 }

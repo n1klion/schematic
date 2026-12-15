@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use super::comments;
 use crate::AppState;
 use crate::access::{Role, project_access};
 use crate::auth::MaybeUser;
@@ -219,6 +220,19 @@ async fn save(
     if let Some(layout) = &body.layout {
         validate_layout(layout)?;
     }
+    let mut tx = state.db.begin().await?;
+    // With threads on the file a text change has to move their anchors, which needs the old text (the row is
+    // locked until commit). Files without threads never pay for the second parse.
+    let old_text: Option<String> = match &body.text {
+        Some(_) if comments::has_threads(&mut tx, file_id).await? => {
+            sqlx::query_scalar("select text from files where id = $1 and project_id = $2 for update")
+                .bind(file_id)
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await?
+        }
+        _ => None,
+    };
     let updated: Option<(i64, OffsetDateTime)> = sqlx::query_as(
         "update files set text = coalesce($4, text), layout = coalesce($5, layout), version = version + 1, \
                 updated_at = now(), updated_by = $6 \
@@ -230,9 +244,10 @@ async fn save(
     .bind(&body.text)
     .bind(&body.layout)
     .bind(user.as_ref().map(|u| u.id))
-    .fetch_optional(&state.db)
+    .fetch_optional(&mut *tx)
     .await?;
     let Some((version, updated_at)) = updated else {
+        drop(tx);
         let current: Option<i64> = sqlx::query_scalar("select version from files where id = $1 and project_id = $2")
             .bind(file_id)
             .bind(id)
@@ -243,12 +258,14 @@ async fn save(
             None => ApiError::not_found("file not found"),
         });
     };
-    touch_project(&state, id).await?;
     // Layout-only saves (every table drag) skip re-parsing a possibly large text: `diagnostics` is null then.
-    let diagnostics = match body.text {
-        Some(text) => Some(diagnostics(text).await?),
-        None => None,
+    let diagnostics = match (body.text, old_text) {
+        (Some(text), Some(old)) => Some(comments::follow_renames(&mut tx, file_id, old, text).await?),
+        (Some(text), None) => Some(diagnostics(text).await?),
+        (None, _) => None,
     };
+    tx.commit().await?;
+    touch_project(&state, id).await?;
     Ok(Json(json!({ "version": version, "updated_at": rfc3339(updated_at), "diagnostics": diagnostics })))
 }
 
@@ -267,6 +284,7 @@ async fn rename(
     let access = project_access(&state.db, id, user.as_ref(), token.as_deref()).await?;
     access.require(Role::Editor)?;
     validate_path(&body.path)?;
+    let mut tx = state.db.begin().await?;
     let updated: Option<(OffsetDateTime,)> = sqlx::query_as(
         "update files set path = $3, updated_at = now(), updated_by = $4 where id = $1 and project_id = $2 \
          returning updated_at",
@@ -275,10 +293,17 @@ async fn rename(
     .bind(id)
     .bind(&body.path)
     .bind(user.as_ref().map(|u| u.id))
-    .fetch_optional(&state.db)
+    .fetch_optional(&mut *tx)
     .await
     .map_err(unique_path)?;
     let (updated_at,) = updated.ok_or_else(|| ApiError::not_found("file not found"))?;
+    // Threads remember the path for the time after the file is deleted.
+    sqlx::query("update comment_threads set file_path = $2 where file_id = $1")
+        .bind(file_id)
+        .bind(&body.path)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
     touch_project(&state, id).await?;
     Ok(Json(json!({ "id": file_id, "path": body.path, "updated_at": rfc3339(updated_at) })))
 }

@@ -127,6 +127,44 @@ Unchanged paths are omitted.
 `restore` updates the files whose text or layout differ (their `version` increases), creates the missing paths,
 deletes paths that are not in the revision, and returns the new file list (same shape as `GET .../files`).
 
+## Comments
+
+Threads of comments are anchored to a table (`column: null`) or to a column of a table in one file. `table` is a table
+id (`db.users`, `db.schema.users`); when creating, an unambiguous table name (`users`) is accepted and normalized to
+the id. Both must exist in the file's current draft, else 400. A body is trimmed and has 1 to 10000 characters.
+
+| Method and path                                                 | Role                             | Body / result |
+| --------------------------------------------------------------- | -------------------------------- | ------------- |
+| `GET /api/projects/{id}/comments?file_id=&status=&anchor_status=` | viewer                         | threads, newest activity first; `status` is `open` (default), `resolved` or `all` |
+| `POST /api/projects/{id}/comments`                              | commenter                        | `{file_id, table, column?, body}` -> 201 thread |
+| `GET /api/projects/{id}/comments/counts?file_id=`               | viewer                           | `[{file_id, table, column, open}]`: open threads per anchor, for canvas markers (no parsing) |
+| `POST /api/projects/{id}/comments/{thread_id}/replies`          | commenter                        | `{body}` -> 201 comment; also on resolved threads, which stay resolved |
+| `PATCH /api/projects/{id}/comments/{thread_id}/{comment_id}`    | commenter, the comment's author  | `{body}` -> comment with `edited_at` |
+| `DELETE /api/projects/{id}/comments/{thread_id}/{comment_id}`   | commenter, the author; or editor | 204 |
+| `POST /api/projects/{id}/comments/{thread_id}/resolve`          | the thread's creator; or editor  | -> thread (a resolved thread stays as it is) |
+| `POST /api/projects/{id}/comments/{thread_id}/reopen`           | the thread's creator; or editor  | -> thread |
+
+Share links give anonymous callers at most the viewer role, so they can read comments but not write any.
+
+```json
+{ "id": "...", "file_id": "...", "file_path": "schema.schm",
+  "anchor": { "table": "d.users", "column": "email" }, "anchor_status": "ok",
+  "created_by": { "id": "...", "name": "ann" }, "created_at": "...",
+  "resolved_at": null, "resolved_by": null, "last_activity_at": "...",
+  "comments": [{ "id": "...", "author": { "id": "...", "name": "ann" }, "body": "Unique?",
+                 "created_at": "...", "edited_at": null, "deleted": false }] }
+```
+
+`created_by`, `resolved_by` and `author` are `null` once the user is deleted. Deleting a comment is a soft delete: it
+stays in `comments` with `deleted: true` and `body: null`. When no live comment is left in a thread (for example the
+only comment of a thread was deleted) the thread is deleted with it.
+
+Anchors follow renames: saving a file text (`PUT .../files/{file_id}`) moves the threads of a renamed table and of a
+renamed column (also in a renamed table) to the new ids, in the same transaction as the save. Renaming a file updates
+`file_path`. Threads are never deleted by changes to the schema; `anchor_status` is computed on every read from the
+file's current draft: `ok`, `missing_column`, `missing_table`, or `missing_file` (file deleted, `file_id` is `null`
+and `file_path` keeps the last path). Restoring a revision replaces draft texts without following renames.
+
 ## Members
 
 | Method and path                               | Role                  | Body / result                          |
