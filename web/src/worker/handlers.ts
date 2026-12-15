@@ -26,6 +26,10 @@ export function createHandlers(): Handlers {
       if (!doc) throw new Error("no schema loaded");
       return { positions: doc.arrange(diagram, style, sizes) };
     },
+    store({ layout, diagram, positions }) {
+      if (!doc) throw new Error("no schema loaded");
+      return { layout: doc.storePositions(layout, diagram, positions) };
+    },
     format({ text }) {
       return { text: format(text) };
     },

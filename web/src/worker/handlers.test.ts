@@ -55,4 +55,15 @@ describe("worker handlers", () => {
     expect(h.arrange({ diagram: "", style: "pipeline", sizes: undefined }).positions.length).toBe(r.tables.length * 2);
     expect(h.format({ text: "postgres db {\ntable t {\nid int\n}\n}" }).text).toContain("  table t {");
   });
+
+  it("stores positions so that place returns them again", () => {
+    const h = createHandlers();
+    load(h, example("shop-postgres"));
+    const placed = h.place({ layout: "", diagram: "", sizes: undefined });
+    const moved = placed.positions.map((v, i) => v + (i % 2 === 0 ? 40 : -15));
+    const { layout } = h.store({ layout: "", diagram: placed.diagram, positions: moved });
+    const again = h.place({ layout, diagram: placed.diagram, sizes: undefined });
+    expect(Array.from(again.tables)).toEqual(Array.from(placed.tables));
+    expect(Array.from(again.positions)).toEqual(Array.from(moved));
+  });
 });

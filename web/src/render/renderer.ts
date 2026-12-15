@@ -272,7 +272,7 @@ export class Renderer {
   private tableData = new Float32Array(0);
   private atlasTex: WebGLTexture;
   private atlasVersion = -1;
-  private layers: Partial<Record<"groupRects" | "groupGlyphs" | "lines" | "rects" | "glyphs", Layer>> = {};
+  private layers: Partial<Record<"groupRects" | "groupGlyphs" | "lines" | "rects" | "glyphs" | "overlay", Layer>> = {};
   private scene: Scene | null = null;
   /** Slots drawn again on top of everything (the ones being dragged). */
   top: number[] = [];
@@ -342,6 +342,12 @@ export class Renderer {
     this.layers.groupGlyphs = this.layer("glyph", g.glyphs, this.layers.groupGlyphs);
   }
 
+  /** Rects drawn over everything in world coordinates (the marquee); `null` hides them. */
+  setOverlay(rects: Instances | null) {
+    if (rects) this.layers.overlay = this.layer("rect", rects, this.layers.overlay);
+    else if (this.layers.overlay) this.layers.overlay.count = 0;
+  }
+
   setLines(lines: Instances) {
     this.layers.lines = this.layer("line", lines, this.layers.lines);
   }
@@ -383,13 +389,22 @@ export class Renderer {
       if (layer && layer.count > 0) this.draw(layer, view, 0, layer.count);
     }
     if (this.scene && rects && glyphs) {
-      for (const s of this.top) {
-        const r0 = this.scene.rectStart[s]!;
-        const g0 = this.scene.glyphStart[s]!;
-        this.draw(rects, view, r0, this.scene.rectStart[s + 1]! - r0);
-        this.draw(glyphs, view, g0, this.scene.glyphStart[s + 1]! - g0);
+      // Runs of consecutive slots are drawn with one call each (selecting everything is a single run).
+      const top = this.top;
+      for (let i = 0; i < top.length; ) {
+        let j = i + 1;
+        while (j < top.length && top[j] === top[j - 1]! + 1) j++;
+        const first = top[i]!;
+        const end = top[j - 1]! + 1;
+        const r0 = this.scene.rectStart[first]!;
+        const g0 = this.scene.glyphStart[first]!;
+        this.draw(rects, view, r0, this.scene.rectStart[end]! - r0);
+        this.draw(glyphs, view, g0, this.scene.glyphStart[end]! - g0);
+        i = j;
       }
     }
+    const overlay = this.layers.overlay;
+    if (overlay && overlay.count > 0) this.draw(overlay, view, 0, overlay.count);
   }
 
   /** Draws instances `[first, first + count)` of a layer. WebGL2 has no base instance, so the attributes are

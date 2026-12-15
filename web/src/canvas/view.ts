@@ -1,32 +1,63 @@
-// The diagram view: owns the renderer and the camera, turns pointer input into pan, zoom and table drags.
+// The diagram view: owns the renderer and the camera, turns pointer and keyboard input into pan, zoom, selection
+// and table drags.
 
 import type { Schema } from "../model";
 import { GlyphAtlas } from "../render/glyphs";
 import { type Camera, Renderer } from "../render/renderer";
-import { type Scene, buildGroups, buildLines, buildScene } from "../render/scene";
-import { type Theme, light } from "../render/theme";
+import { Builder, NO_SLOT, type Scene, buildGroups, buildLines, buildScene } from "../render/scene";
+import { type Theme, light, rgba } from "../render/theme";
+import { Grid } from "./grid";
+import { History, type Move } from "./history";
 
 const MIN_ZOOM = 0.02;
 const MAX_ZOOM = 4;
+/** Pointer travel in CSS px before a press becomes a drag. */
+const DRAG_THRESHOLD = 3;
+/** Arrow presses closer than this merge into one undo entry. */
+const MERGE_MS = 500;
+const KEY_ZOOM = 1.25;
 
 export interface FrameStats {
   /** CPU time of the last `render` call, ms. */
   cpu: number;
 }
 
+type Drag =
+  | { kind: "pan"; x: number; y: number }
+  | {
+      kind: "move";
+      slot: number;
+      /** Client coordinates of the press. */
+      x: number;
+      y: number;
+      slots: number[];
+      from: Float32Array;
+      started: boolean;
+      /** The press was on an already selected table without a modifier: a click collapses the selection to it. */
+      collapse: boolean;
+    }
+  | { kind: "marquee"; x: number; y: number; wx: number; wy: number; base: Set<number>; started: boolean };
+
 export class View {
   readonly atlas = new GlyphAtlas();
   readonly renderer: Renderer;
+  readonly history = new History();
   camera: Camera = { x: 0, y: 0, zoom: 1 };
   schema: Schema | null = null;
   scene: Scene | null = null;
   positions = new Float32Array(0);
   selected = new Set<number>();
   stats: FrameStats = { cpu: 0 };
-  /** Called after a drag ends with the moved slot. */
-  onMoved: ((slot: number) => void) | null = null;
+  /** Called after tables were moved (drag end, arrows, undo, redo); `positions` already holds the result. */
+  onMoved: ((move: Move) => void) | null = null;
+  /** Called when the selection changes, with the selected slots in ascending order. */
+  onSelectionChange: ((slots: number[]) => void) | null = null;
+  private grid = new Grid();
   private frame = 0;
-  private drag: { slot: number; dx: number; dy: number } | { pan: true; x: number; y: number } | null = null;
+  private drag: Drag | null = null;
+  private space = false;
+  /** The last history entry came from arrow keys at this time (0: it did not). */
+  private arrowAt = 0;
   private resizeObserver: ResizeObserver;
 
   constructor(
@@ -37,11 +68,16 @@ export class View {
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(canvas);
     this.resize();
+    canvas.tabIndex = 0;
+    canvas.style.outline = "none";
     canvas.addEventListener("wheel", this.onWheel, { passive: false });
     canvas.addEventListener("pointerdown", this.onPointerDown);
     canvas.addEventListener("pointermove", this.onPointerMove);
     canvas.addEventListener("pointerup", this.onPointerUp);
     canvas.addEventListener("pointercancel", this.onPointerUp);
+    canvas.addEventListener("keydown", this.onKeyDown);
+    canvas.addEventListener("keyup", this.onKeyUp);
+    canvas.addEventListener("blur", this.onBlur);
   }
 
   dispose() {
@@ -52,6 +88,9 @@ export class View {
     this.canvas.removeEventListener("pointermove", this.onPointerMove);
     this.canvas.removeEventListener("pointerup", this.onPointerUp);
     this.canvas.removeEventListener("pointercancel", this.onPointerUp);
+    this.canvas.removeEventListener("keydown", this.onKeyDown);
+    this.canvas.removeEventListener("keyup", this.onKeyUp);
+    this.canvas.removeEventListener("blur", this.onBlur);
   }
 
   /** Shows `tables` (schema indices) at `positions` (`[x, y]` per table); `sizes` are `[w, h]` per schema table. */
@@ -59,27 +98,45 @@ export class View {
     this.schema = schema;
     this.scene = buildScene(schema, tables, sizes, this.atlas, this.renderer.theme);
     this.positions = Float32Array.from(positions);
+    const hadSelection = this.selected.size > 0;
     this.selected.clear();
+    this.drag = null;
+    this.arrowAt = 0;
+    this.history.clear();
+    this.grid.clear();
+    for (let s = 0; s < tables.length; s++) {
+      this.grid.update(s, this.positions[s * 2]!, this.positions[s * 2 + 1]!, this.scene.sizes[s * 2]!, this.scene.sizes[s * 2 + 1]!);
+    }
     this.renderer.setScene(this.scene, this.positions);
     this.renderer.setLines(buildLines(schema, this.scene, this.renderer.theme));
+    this.renderer.setOverlay(null);
     this.updateGroups();
     this.fit();
+    if (hadSelection) this.onSelectionChange?.([]);
   }
 
   /** Zooms to show the whole diagram. */
   fit() {
+    this.fitSlots(null);
+  }
+
+  /** Zooms to show `slots` (all tables when `null`). */
+  fitSlots(slots: Iterable<number> | null) {
     const s = this.scene;
     if (!s || s.tables.length === 0) return this.invalidate();
     let x0 = Infinity;
     let y0 = Infinity;
     let x1 = -Infinity;
     let y1 = -Infinity;
-    for (let i = 0; i < s.tables.length; i++) {
+    const add = (i: number) => {
       x0 = Math.min(x0, this.positions[i * 2]!);
       y0 = Math.min(y0, this.positions[i * 2 + 1]!);
       x1 = Math.max(x1, this.positions[i * 2]! + s.sizes[i * 2]!);
       y1 = Math.max(y1, this.positions[i * 2 + 1]! + s.sizes[i * 2 + 1]!);
-    }
+    };
+    if (slots) for (const i of slots) add(i);
+    else for (let i = 0; i < s.tables.length; i++) add(i);
+    if (x0 === Infinity) return this.invalidate();
     const pad = 80;
     const { width, height } = this.renderer;
     const zoom = clamp(Math.min(width / (x1 - x0 + 2 * pad), height / (y1 - y0 + 2 * pad)), MIN_ZOOM, 1);
@@ -89,26 +146,79 @@ export class View {
 
   /** The slot under a world point, topmost first. */
   hit(x: number, y: number): number | null {
-    const s = this.scene;
-    if (!s) return null;
-    for (const slot of [...this.renderer.top].reverse()) if (this.inside(slot, x, y)) return slot;
-    for (let slot = s.tables.length - 1; slot >= 0; slot--) if (this.inside(slot, x, y)) return slot;
-    return null;
+    return this.grid.query(x, y, this.renderer.top);
   }
 
   moveTable(slot: number, x: number, y: number) {
-    this.positions[slot * 2] = x;
-    this.positions[slot * 2 + 1] = y;
-    this.renderer.setPosition(slot, x, y);
-    this.updateGroups();
+    this.moveTables([slot], new Float32Array([x, y]));
+  }
+
+  /** Moves `slots` to `xy` (`[x, y]` per slot): updates the grid and texels, rebuilds groups and redraws once. */
+  moveTables(slots: number[], xy: Float32Array) {
+    const s = this.scene;
+    if (!s) return;
+    slots.forEach((slot, i) => {
+      const x = xy[i * 2]!;
+      const y = xy[i * 2 + 1]!;
+      this.positions[slot * 2] = x;
+      this.positions[slot * 2 + 1] = y;
+      this.grid.update(slot, x, y, s.sizes[slot * 2]!, s.sizes[slot * 2 + 1]!);
+      this.renderer.setPosition(slot, x, y);
+    });
+    if (this.schema && this.schema.groups.length > 0) this.updateGroups();
     this.invalidate();
   }
 
+  /** Replaces the selection; selected tables are drawn on top, in their usual order. */
   select(slots: Iterable<number>) {
-    for (const s of this.selected) this.renderer.setSelected(s, false);
-    this.selected = new Set(slots);
-    for (const s of this.selected) this.renderer.setSelected(s, true);
+    const next = new Set(slots);
+    let changed = next.size !== this.selected.size;
+    for (const s of this.selected) {
+      if (!next.has(s)) {
+        this.renderer.setSelected(s, false);
+        changed = true;
+      }
+    }
+    for (const s of next) {
+      if (!this.selected.has(s)) {
+        this.renderer.setSelected(s, true);
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    this.selected = next;
+    this.renderer.top = [...next].sort((a, b) => a - b);
     this.invalidate();
+    this.onSelectionChange?.(this.renderer.top);
+  }
+
+  selectAll() {
+    const n = this.scene?.tables.length ?? 0;
+    this.select(Array.from({ length: n }, (_, i) => i));
+  }
+
+  undo() {
+    const m = this.history.undo();
+    if (m) this.apply(m, m.from);
+  }
+
+  redo() {
+    const m = this.history.redo();
+    if (m) this.apply(m, m.to);
+  }
+
+  /** Moves the selection by `(dx, dy)` world units as one undo entry (merged with a recent arrow move). */
+  nudge(dx: number, dy: number) {
+    const slots = [...this.selected].sort((a, b) => a - b);
+    if (slots.length === 0) return;
+    const from = this.gather(slots);
+    const to = from.map((v, i) => v + (i % 2 === 0 ? dx : dy));
+    this.moveTables(slots, to);
+    const now = performance.now();
+    const move = { slots, from, to };
+    this.history.push(move, this.arrowAt > 0 && now - this.arrowAt < MERGE_MS);
+    this.arrowAt = now;
+    this.onMoved?.(move);
   }
 
   zoomAt(factor: number, sx: number, sy: number) {
@@ -139,16 +249,32 @@ export class View {
     return this.stats.cpu;
   }
 
-  private inside(slot: number, x: number, y: number): boolean {
-    const s = this.scene!;
-    const px = this.positions[slot * 2]!;
-    const py = this.positions[slot * 2 + 1]!;
-    return x >= px && y >= py && x <= px + s.sizes[slot * 2]! && y <= py + s.sizes[slot * 2 + 1]!;
+  private apply(m: Move, xy: Float32Array) {
+    this.arrowAt = 0;
+    this.moveTables(m.slots, xy);
+    this.select(m.slots);
+    this.onMoved?.({ slots: m.slots, from: this.gather(m.slots), to: xy });
+  }
+
+  private gather(slots: number[]): Float32Array {
+    const xy = new Float32Array(slots.length * 2);
+    slots.forEach((s, i) => {
+      xy[i * 2] = this.positions[s * 2]!;
+      xy[i * 2 + 1] = this.positions[s * 2 + 1]!;
+    });
+    return xy;
   }
 
   private updateGroups() {
     if (!this.schema || !this.scene) return;
     this.renderer.setGroups(buildGroups(this.schema, this.scene, this.positions, this.atlas, this.renderer.theme));
+  }
+
+  private setMarquee(x0: number, y0: number, x1: number, y1: number) {
+    const b = new Builder(this.atlas, 1);
+    const color = this.renderer.theme.selection;
+    b.rect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0), rgba(color, 0.1), rgba(color), 0, NO_SLOT);
+    this.renderer.setOverlay(b.rects);
   }
 
   private resize() {
@@ -170,37 +296,133 @@ export class View {
   };
 
   private onPointerDown = (e: PointerEvent) => {
-    if (e.button !== 0) return;
-    this.canvas.setPointerCapture(e.pointerId);
-    const [x, y] = this.world(e);
-    const slot = this.hit(x, y);
-    if (slot === null) {
-      this.select([]);
-      this.drag = { pan: true, x: e.clientX, y: e.clientY };
+    this.canvas.focus({ preventScroll: true });
+    if (e.button === 1 || (e.button === 0 && this.space)) {
+      e.preventDefault();
+      this.canvas.setPointerCapture(e.pointerId);
+      this.drag = { kind: "pan", x: e.clientX, y: e.clientY };
+      this.canvas.style.cursor = "grabbing";
       return;
     }
-    this.select([slot]);
-    this.renderer.top = [slot];
-    this.drag = { slot, dx: x - this.positions[slot * 2]!, dy: y - this.positions[slot * 2 + 1]! };
+    if (e.button !== 0) return;
+    this.canvas.setPointerCapture(e.pointerId);
+    const [wx, wy] = this.world(e);
+    const slot = this.hit(wx, wy);
+    const toggle = e.metaKey || e.ctrlKey || e.shiftKey;
+    if (slot === null) {
+      if (!toggle) this.select([]);
+      this.drag = { kind: "marquee", x: e.clientX, y: e.clientY, wx, wy, base: new Set(toggle ? this.selected : []), started: false };
+      return;
+    }
+    let collapse = false;
+    if (toggle) {
+      const next = new Set(this.selected);
+      if (!next.delete(slot)) next.add(slot);
+      this.select(next);
+      if (!this.selected.has(slot)) return;
+    } else if (!this.selected.has(slot)) {
+      this.select([slot]);
+    } else {
+      collapse = this.selected.size > 1;
+    }
+    const slots = [...this.selected].sort((a, b) => a - b);
+    this.drag = { kind: "move", slot, x: e.clientX, y: e.clientY, slots, from: this.gather(slots), started: false, collapse };
   };
 
   private onPointerMove = (e: PointerEvent) => {
     const d = this.drag;
     if (!d) return;
-    if ("pan" in d) {
+    if (d.kind === "pan") {
       this.panBy(d.x - e.clientX, d.y - e.clientY);
       d.x = e.clientX;
       d.y = e.clientY;
+      return;
+    }
+    if (!d.started) {
+      if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < DRAG_THRESHOLD) return;
+      d.started = true;
+    }
+    if (d.kind === "move") {
+      const dx = Math.round((e.clientX - d.x) / this.camera.zoom);
+      const dy = Math.round((e.clientY - d.y) / this.camera.zoom);
+      const xy = d.from.map((v, i) => Math.round(v + (i % 2 === 0 ? dx : dy)));
+      this.moveTables(d.slots, xy);
     } else {
       const [x, y] = this.world(e);
-      this.moveTable(d.slot, Math.round(x - d.dx), Math.round(y - d.dy));
+      this.setMarquee(d.wx, d.wy, x, y);
+      this.select(new Set([...d.base, ...this.grid.queryRect(d.wx, d.wy, x, y)]));
     }
   };
 
-  private onPointerUp = () => {
+  private onPointerUp = (e: PointerEvent) => {
     const d = this.drag;
     this.drag = null;
-    if (d && "slot" in d) this.onMoved?.(d.slot);
+    if (!d) return;
+    if (d.kind === "pan") {
+      this.canvas.style.cursor = this.space ? "grab" : "";
+    } else if (d.kind === "marquee") {
+      this.renderer.setOverlay(null);
+      this.invalidate();
+    } else if (!d.started) {
+      if (d.collapse && e.type === "pointerup") this.select([d.slot]);
+    } else {
+      const to = this.gather(d.slots);
+      if (to.some((v, i) => v !== d.from[i])) {
+        const move = { slots: d.slots, from: d.from, to };
+        this.arrowAt = 0;
+        this.history.push(move);
+        this.onMoved?.(move);
+      }
+    }
+  };
+
+  private onKeyDown = (e: KeyboardEvent) => {
+    const mod = e.metaKey || e.ctrlKey;
+    const handled = this.handleKey(e, mod);
+    if (handled) e.preventDefault();
+  };
+
+  private handleKey(e: KeyboardEvent, mod: boolean): boolean {
+    const { width, height } = this.renderer;
+    if (e.code === "Space" && !mod) {
+      this.space = true;
+      if (!this.drag) this.canvas.style.cursor = "grab";
+      return true;
+    }
+    if (e.key.startsWith("Arrow") && !mod && !e.altKey) {
+      const step = e.shiftKey ? 10 : 1;
+      const dx = e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0;
+      const dy = e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0;
+      this.nudge(dx, dy);
+      return true;
+    }
+    if (e.key === "Escape") {
+      this.select([]);
+      return true;
+    }
+    if (mod) {
+      if (e.code === "KeyA") this.selectAll();
+      else if (e.code === "KeyZ") (e.shiftKey ? this.redo() : this.undo());
+      else if (e.code === "KeyY" && e.ctrlKey) this.redo();
+      else if (e.code === "Digit0") this.zoomAt(1 / this.camera.zoom, width / 2, height / 2);
+      else if (e.code === "Equal" || e.key === "+") this.zoomAt(KEY_ZOOM, width / 2, height / 2);
+      else if (e.code === "Minus") this.zoomAt(1 / KEY_ZOOM, width / 2, height / 2);
+      else return false;
+      return true;
+    }
+    if (e.shiftKey && e.code === "Digit1") this.fit();
+    else if (e.shiftKey && e.code === "Digit2") this.fitSlots(this.selected);
+    else return false;
+    return true;
+  }
+
+  private onKeyUp = (e: KeyboardEvent) => {
+    if (e.code === "Space") this.onBlur();
+  };
+
+  private onBlur = () => {
+    this.space = false;
+    if (!this.drag) this.canvas.style.cursor = "";
   };
 }
 

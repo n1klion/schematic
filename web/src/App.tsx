@@ -18,16 +18,35 @@ export function App() {
   const [schema, setSchema] = useState<Schema | null>(null);
   const [timings, setTimings] = useState<Record<string, number>>({});
   const [error, setError] = useState<string | null>(null);
+  const [selectedCount, setSelectedCount] = useState(0);
+  // The stored layout (JSON) of the shown diagram; the ref mirrors it for the view callbacks.
+  const [, setLayoutJson] = useState("");
+  const layout = useRef({ json: "", diagram: "", generation: 0 });
 
   useEffect(() => {
     const view = new View(canvasRef.current!);
     viewRef.current = view;
+    view.onSelectionChange = (slots) => setSelectedCount(slots.length);
+    view.onMoved = () => {
+      const l = layout.current;
+      const generation = l.generation;
+      worker
+        .call("store", { layout: l.json, diagram: l.diagram, positions: Float64Array.from(view.positions) })
+        .then((r) => {
+          if (generation !== layout.current.generation) return;
+          layout.current.json = r.layout;
+          setLayoutJson(r.layout);
+        })
+        .catch((e: Error) => setError(e.message));
+    };
     Object.assign(window, { schematic: { view, bench: (opts?: object) => bench(view, opts) } });
     return () => view.dispose();
   }, []);
 
   useEffect(() => {
     let cancelled = false;
+    layout.current = { json: "", diagram: "", generation: layout.current.generation + 1 };
+    setLayoutJson("");
     (async () => {
       const t0 = performance.now();
       const text = name === src ? await (await fetch(src)).text() : (examples[name] ?? "");
@@ -40,6 +59,7 @@ export function App() {
       const t3 = performance.now();
       const placed = await worker.call("place", { layout: "", diagram: "", sizes });
       const t4 = performance.now();
+      layout.current.diagram = placed.diagram;
       view.show(schema, placed.tables, sizes, placed.positions);
       const t5 = performance.now();
       if (cancelled) return;
@@ -69,6 +89,7 @@ export function App() {
               .join(" · ")}
           </span>
         )}
+        {selectedCount > 0 && <span data-testid="selection">{selectedCount} selected</span>}
         {error && <span className="error">{error}</span>}
       </header>
       <canvas ref={canvasRef} className="diagram" />

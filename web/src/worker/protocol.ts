@@ -20,6 +20,12 @@ export interface Requests {
     args: { diagram: string; style: Style; sizes?: Float64Array };
     result: { positions: Float64Array };
   };
+  /** The layout JSON with new positions for a diagram; `positions` has `[x, y]` for every table of the diagram, in the
+   * order `place` returned them. */
+  store: {
+    args: { layout: string; diagram: string; positions: Float64Array };
+    result: { layout: string };
+  };
   format: { args: { text: string }; result: { text: string } };
 }
 
