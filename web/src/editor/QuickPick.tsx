@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Schema } from "../model";
+import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
 import { fuzzyFilter } from "./fuzzy";
 
 interface Props {
@@ -32,9 +34,10 @@ export function QuickPick({ schema, onPick, onClose }: Props) {
   };
 
   return (
-    <div className="quick-pick" role="dialog" aria-label="Go to table">
-      <input
+    <div className="absolute top-10 left-1/2 z-[6] w-[min(460px,92%)] -translate-x-1/2 overflow-hidden rounded-md border bg-popover text-popover-foreground shadow-lg" role="dialog" aria-label="Go to table">
+      <Input
         ref={input}
+        className="h-9 rounded-none border-0 border-b shadow-none focus-visible:ring-0"
         value={query}
         placeholder="Go to table…"
         spellCheck={false}
@@ -59,14 +62,14 @@ export function QuickPick({ schema, onPick, onClose }: Props) {
           }
         }}
       />
-      <ul ref={list} className="plain">
+      <ul ref={list} className="m-0 max-h-[300px] list-none overflow-auto p-0">
         {shown.map((t, i) => (
-          <li key={t.index} className={i === active ? "active" : undefined} onMouseDown={(e) => (e.preventDefault(), pick(i))} onMouseMove={() => setActive(i)}>
-            <span className="ellipsis">{t.id}</span>
-            <span className="muted">{t.kind}</span>
+          <li key={t.index} className={cn("flex cursor-pointer justify-between gap-3 px-2.5 py-[3px] text-sm", i === active && "bg-selected")} onMouseDown={(e) => (e.preventDefault(), pick(i))} onMouseMove={() => setActive(i)}>
+            <span className="truncate">{t.id}</span>
+            <span className="text-muted-foreground">{t.kind}</span>
           </li>
         ))}
-        {shown.length === 0 && <li className="muted">{schema ? "No matching tables" : "Nothing parsed yet"}</li>}
+        {shown.length === 0 && <li className="px-2.5 py-[3px] text-sm text-muted-foreground">{schema ? "No matching tables" : "Nothing parsed yet"}</li>}
       </ul>
     </div>
   );

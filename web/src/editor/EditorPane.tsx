@@ -8,8 +8,8 @@ export function EditorPane(props: SchemaEditorProps) {
   return (
     <Suspense
       fallback={
-        <div className="editor-pane">
-          <div className="list-note">Loading editor…</div>
+        <div className="relative flex min-w-0 flex-1 flex-col bg-background">
+          <div className="px-1 text-muted-foreground">Loading editor…</div>
         </div>
       }
     >

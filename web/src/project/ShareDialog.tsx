@@ -16,10 +16,17 @@ import {
 } from "../api/projects";
 import type { User } from "../api/auth";
 import { navigate } from "../router";
-import { Modal, useAction } from "../ui/Modal";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { ErrorText, Modal, ModalActions, useAction } from "../ui/Modal";
+import { RoleBadge } from "../ui/RoleBadge";
 import { relativeTime } from "./time";
 
 const LINK_ROLES: Role[] = ["viewer", "commenter", "editor"];
+/** Radix Select has no empty item value: "never" stands for "no expiry". */
+const NEVER = "never";
 const EXPIRY: { label: string; days: number | undefined }[] = [
   { label: "Never expires", days: undefined },
   { label: "1 day", days: 1 },
@@ -41,11 +48,11 @@ export function ShareDialog({ project, user, onClose, onChanged }: Props) {
     <Modal title={`Share "${project.name}"`} size="wide" onClose={onClose}>
       <Members project={project} user={user} onChanged={onChanged} />
       <ShareLinks project={project} />
-      <div className="modal-actions">
-        <button type="button" onClick={onClose}>
+      <ModalActions>
+        <Button type="button" variant="outline" onClick={onClose}>
           Close
-        </button>
-      </div>
+        </Button>
+      </ModalActions>
     </Modal>
   );
 }
@@ -71,50 +78,52 @@ function Members({ project, user, onChanged }: { project: Project; user: User | 
 
   const me = members?.find((m) => m.user.id === user?.id);
   return (
-    <section>
-      <h3>Members</h3>
+    <section className="flex flex-col gap-2">
+      <h3 className="text-sm font-semibold">Members</h3>
       {members === null ? (
-        <div className="muted">Loading…</div>
+        <div className="text-sm text-muted-foreground">Loading…</div>
       ) : (
-        <table className="members">
-          <tbody>
+        <Table>
+          <TableBody>
             {members.map((m) => (
-              <tr key={m.user.id}>
-                <td>
+              <TableRow key={m.user.id}>
+                <TableCell>
                   <div>{m.user.name}</div>
-                  <div className="muted">{m.user.email}</div>
-                </td>
-                <td>
+                  <div className="text-xs text-muted-foreground">{m.user.email}</div>
+                </TableCell>
+                <TableCell>
                   {isOwner ? (
-                    <select
-                      value={m.role}
-                      disabled={busy}
-                      aria-label={`Role of ${m.user.name}`}
-                      onChange={(e) => void mutate(() => setMemberRole(project.id, m.user.id, e.target.value as Role))}
-                    >
-                      {ROLES.map((r) => (
-                        <option key={r}>{r}</option>
-                      ))}
-                    </select>
+                    <Select value={m.role} disabled={busy} onValueChange={(v) => void mutate(() => setMemberRole(project.id, m.user.id, v as Role))}>
+                      <SelectTrigger size="sm" aria-label={`Role of ${m.user.name}`}>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {ROLES.map((r) => (
+                          <SelectItem key={r} value={r}>
+                            {r}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   ) : (
-                    <span className={`badge role ${m.role}`}>{m.role}</span>
+                    <RoleBadge role={m.role} />
                   )}
-                </td>
-                <td className="num">
+                </TableCell>
+                <TableCell className="text-right">
                   {isOwner && m.user.id !== user?.id && (
-                    <button type="button" className="small" disabled={busy} onClick={() => void mutate(() => removeMember(project.id, m.user.id))}>
+                    <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void mutate(() => removeMember(project.id, m.user.id))}>
                       Remove
-                    </button>
+                    </Button>
                   )}
-                </td>
-              </tr>
+                </TableCell>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
       )}
       {isOwner && (
         <form
-          className="inline-form"
+          className="flex items-center gap-2"
           onSubmit={(e) => {
             e.preventDefault();
             void mutate(async () => {
@@ -123,22 +132,30 @@ function Members({ project, user, onChanged }: { project: Project; user: User | 
             });
           }}
         >
-          <input type="email" required placeholder="Email of an existing user" value={email} onChange={(e) => setEmail(e.target.value)} />
-          <select value={role} onChange={(e) => setRole(e.target.value as Role)} aria-label="Role">
-            {ROLES.map((r) => (
-              <option key={r}>{r}</option>
-            ))}
-          </select>
-          <button type="submit" className="primary" disabled={busy || email.trim() === ""}>
+          <Input type="email" required placeholder="Email of an existing user" value={email} onChange={(e) => setEmail(e.target.value)} />
+          <Select value={role} onValueChange={(v) => setRole(v as Role)}>
+            <SelectTrigger aria-label="Role">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {ROLES.map((r) => (
+                <SelectItem key={r} value={r}>
+                  {r}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Button type="submit" disabled={busy || email.trim() === ""}>
             Add
-          </button>
+          </Button>
         </form>
       )}
       {me && (
         <div>
-          <button
+          <Button
             type="button"
-            className="small"
+            variant="outline"
+            size="sm"
             disabled={busy}
             onClick={() =>
               void run(async () => {
@@ -148,14 +165,10 @@ function Members({ project, user, onChanged }: { project: Project; user: User | 
             }
           >
             Leave project
-          </button>
+          </Button>
         </div>
       )}
-      {error && (
-        <div className="error" role="alert">
-          {error}
-        </div>
-      )}
+      {error && <ErrorText>{error}</ErrorText>}
     </section>
   );
 }
@@ -192,85 +205,104 @@ function ShareLinks({ project }: { project: Project }) {
   };
 
   return (
-    <section>
-      <h3>Share links</h3>
+    <section className="flex flex-col gap-2">
+      <h3 className="text-sm font-semibold">Share links</h3>
       {links === null ? (
-        <div className="muted">Loading…</div>
+        <div className="text-sm text-muted-foreground">Loading…</div>
       ) : links.length === 0 ? (
-        <div className="muted">No links yet.</div>
+        <div className="text-sm text-muted-foreground">No links yet.</div>
       ) : (
-        <table className="links">
-          <thead>
-            <tr>
-              <th>Role</th>
-              <th>Created by</th>
-              <th>Created</th>
-              <th>Expires</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Role</TableHead>
+              <TableHead>Created by</TableHead>
+              <TableHead>Created</TableHead>
+              <TableHead>Expires</TableHead>
+              <TableHead />
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {links.map((l) => (
-              <tr key={l.id} className={l.revoked ? "revoked" : ""}>
-                <td>
-                  <span className={`badge role ${l.role}`}>{l.role}</span>
-                </td>
-                <td>{l.created_by}</td>
-                <td title={l.created_at}>{relativeTime(l.created_at)}</td>
-                <td title={l.expires_at ?? ""}>{l.expires_at ? new Date(l.expires_at).toLocaleDateString() : "never"}</td>
-                <td className="num">
+              <TableRow key={l.id} className={l.revoked ? "opacity-60" : ""}>
+                <TableCell>
+                  <RoleBadge role={l.role} />
+                </TableCell>
+                <TableCell>{l.created_by}</TableCell>
+                <TableCell title={l.created_at}>{relativeTime(l.created_at)}</TableCell>
+                <TableCell title={l.expires_at ?? ""}>{l.expires_at ? new Date(l.expires_at).toLocaleDateString() : "never"}</TableCell>
+                <TableCell className="text-right">
                   {l.revoked ? (
-                    <span className="muted">revoked</span>
+                    <span className="text-muted-foreground">revoked</span>
                   ) : (
-                    <button type="button" className="small" disabled={busy} onClick={() => void run(async () => { await revokeShareLink(project.id, l.id); await load(); })}>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() =>
+                        void run(async () => {
+                          await revokeShareLink(project.id, l.id);
+                          await load();
+                        })
+                      }
+                    >
                       Revoke
-                    </button>
+                    </Button>
                   )}
-                </td>
-              </tr>
+                </TableCell>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
       )}
       <form
-        className="inline-form"
+        className="flex items-center gap-2"
         onSubmit={(e) => {
           e.preventDefault();
           void create();
         }}
       >
-        <select value={role} onChange={(e) => setRole(e.target.value as Role)} aria-label="Link role">
-          {LINK_ROLES.map((r) => (
-            <option key={r}>{r}</option>
-          ))}
-        </select>
-        <select value={days ?? ""} onChange={(e) => setDays(e.target.value ? Number(e.target.value) : undefined)} aria-label="Expiry">
-          {EXPIRY.map((x) => (
-            <option key={x.label} value={x.days ?? ""}>
-              {x.label}
-            </option>
-          ))}
-        </select>
-        <button type="submit" className="primary" disabled={busy}>
+        <Select value={role} onValueChange={(v) => setRole(v as Role)}>
+          <SelectTrigger aria-label="Link role">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {LINK_ROLES.map((r) => (
+              <SelectItem key={r} value={r}>
+                {r}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Select value={days === undefined ? NEVER : String(days)} onValueChange={(v) => setDays(v === NEVER ? undefined : Number(v))}>
+          <SelectTrigger aria-label="Expiry">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {EXPIRY.map((x) => (
+              <SelectItem key={x.label} value={x.days === undefined ? NEVER : String(x.days)}>
+                {x.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Button type="submit" disabled={busy}>
           Create link
-        </button>
+        </Button>
       </form>
       {created && (
-        <div className="created-link">
-          <div className="inline-form">
-            <input type="text" readOnly value={created.url} onFocus={(e) => e.target.select()} aria-label="Share link" />
-            <button type="button" onClick={() => void copy()}>
+        <div className="flex flex-col gap-1.5 rounded-md border border-border bg-muted/40 p-2">
+          <div className="flex items-center gap-2">
+            <Input type="text" readOnly value={created.url} onFocus={(e) => e.target.select()} aria-label="Share link" />
+            <Button type="button" variant="outline" onClick={() => void copy()}>
               {copied ? "Copied" : "Copy"}
-            </button>
+            </Button>
           </div>
-          <div className="muted">This is the only time the link is shown. Anyone signed out gets view-only access.</div>
+          <div className="text-sm text-muted-foreground">This is the only time the link is shown. Anyone signed out gets view-only access.</div>
         </div>
       )}
-      {error && (
-        <div className="error" role="alert">
-          {error}
-        </div>
-      )}
+      {error && <ErrorText>{error}</ErrorText>}
     </section>
   );
 }

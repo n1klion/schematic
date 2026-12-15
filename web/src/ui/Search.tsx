@@ -1,3 +1,4 @@
+import { Input } from "@/components/ui/input";
 import { type KeyboardEvent, useEffect, useRef } from "react";
 
 interface Props {
@@ -33,9 +34,9 @@ export function Search({ value, onChange, onEnter, onMove, onLeave, focusSignal 
   };
 
   return (
-    <input
+    <Input
       ref={input}
-      className="search"
+      className="h-8 w-full"
       type="search"
       placeholder="Search tables and columns  ( / )"
       value={value}

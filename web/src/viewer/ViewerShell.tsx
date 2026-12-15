@@ -1,4 +1,6 @@
 import { type PointerEvent, type ReactNode, useRef, useState } from "react";
+import { PanelLeft } from "lucide-react";
+import { IconButton } from "../ui/IconButton";
 import { Inspector } from "../ui/Inspector";
 import { Sidebar } from "../ui/Sidebar";
 import type { Viewer } from "./useViewer";
@@ -61,13 +63,13 @@ export function ViewerShell({ viewer: v, header, sidebarTop, sidebarBottom, pane
   const classes = ["app", v.sidebarOpen ? "" : "sidebar-closed", v.inspectorOpen || panel ? "inspector-open" : "", className ?? ""];
   return (
     <div className={classes.filter(Boolean).join(" ")}>
-      <header>
-        <button className="icon" onClick={() => v.setSidebarOpen(!v.sidebarOpen)} title="Toggle sidebar" aria-pressed={v.sidebarOpen}>
-          ☰
-        </button>
+      <header className="col-span-full flex h-11 min-w-0 items-center gap-2 border-b bg-card px-3">
+        <IconButton label="Toggle sidebar" pressed={v.sidebarOpen} onClick={() => v.setSidebarOpen(!v.sidebarOpen)}>
+          <PanelLeft />
+        </IconButton>
         {header}
       </header>
-      <aside className="sidebar">
+      <aside className="sidebar bg-card">
         <div className="sidebar-col">
           {sidebarTop}
           <div className="sidebar-tree">
@@ -102,7 +104,7 @@ export function ViewerShell({ viewer: v, header, sidebarTop, sidebarBottom, pane
           {overlay}
         </main>
       </div>
-      <aside className="inspector">
+      <aside className="inspector bg-card">
         {panel ??
           (v.schema && v.inspectorOpen && (
           <Inspector schema={v.schema} selected={v.selected} selectedRef={v.selRef} available={v.available} onSelectTable={v.pick} onComment={onComment} />

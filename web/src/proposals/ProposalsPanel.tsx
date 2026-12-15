@@ -2,8 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { type ProposalFilter, type ProposalItem, listProposals } from "../api/proposals";
 import { Link, proposalPath } from "../router";
 import { AuthorName } from "../ui/AuthorName";
+import { Button } from "@/components/ui/button";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Note, Panel, PanelClose, PanelTitle } from "../project/Panel";
+import { ConflictBadge, StatusBadge } from "./StatusBadge";
 import { relativeTime } from "../project/time";
-import { STATUS_LABEL, filesSummary } from "./format";
+import { filesSummary } from "./format";
 
 const PAGE = 30;
 
@@ -47,64 +51,57 @@ export function ProposalsPanel({ projectId, refreshKey, onClose }: Props) {
   }, [load, refreshKey]);
 
   return (
-    <div className="inspector-body history proposals">
-      <div className="history-head">
-        <h2>Proposals</h2>
-        <button className="icon" title="Close proposals" aria-label="Close proposals" onClick={onClose}>
-          ✕
-        </button>
-      </div>
-      <div className="segmented-tabs" role="tablist">
-        {(["open", "closed"] as const).map((f) => (
-          <button
-            key={f}
-            role="tab"
-            aria-selected={filter === f}
-            className={filter === f ? "active" : ""}
-            onClick={() => {
-              setItems(null);
-              setFilter(f);
-            }}
-          >
-            {f === "open" ? "Open" : "Closed"}
-          </button>
-        ))}
-      </div>
+    <Panel
+      header={
+        <>
+          <PanelTitle>Proposals</PanelTitle>
+          <PanelClose label="Close proposals" onClick={onClose} />
+        </>
+      }
+    >
+      <Tabs
+        value={filter}
+        onValueChange={(f) => {
+          setItems(null);
+          setFilter(f as typeof filter);
+        }}
+      >
+        <TabsList>
+          <TabsTrigger value="open">Open</TabsTrigger>
+          <TabsTrigger value="closed">Closed</TabsTrigger>
+        </TabsList>
+      </Tabs>
       {error && (
-        <div className="error list-note" role="alert">
+        <Note error role="alert">
           {error}
-        </div>
+        </Note>
       )}
-      {items?.length === 0 && <div className="list-note">{filter === "open" ? "No open proposals." : "No closed proposals."}</div>}
-      <ul className="plain revisions">
+      {items?.length === 0 && <Note>{filter === "open" ? "No open proposals." : "No closed proposals."}</Note>}
+      <ul className="m-0 flex list-none flex-col gap-2 p-0">
         {items?.map((p) => (
-          <li key={p.number}>
-            <Link to={proposalPath(projectId, p.number)} className="rev-link" title="Review this proposal">
-              <span className="rev-top">
+          <li key={p.number} className="rounded-md border border-border p-2">
+            <Link to={proposalPath(projectId, p.number)} className="flex flex-col gap-0.5 text-inherit no-underline" title="Review this proposal">
+              <span className="flex items-baseline justify-between gap-2">
                 <strong>
                   #{p.number} {p.title}
                 </strong>
-                <span className="rev-summary">{filesSummary(p.files)}</span>
+                <span className="font-mono text-xs whitespace-nowrap text-muted-foreground">{filesSummary(p.files)}</span>
               </span>
-              <span className="muted rev-meta">
+              <span className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                 <AuthorName person={p.author?.name} agent={p.agent} /> · {relativeTime(p.created_at)}
-                {p.status !== "open" && <span className={`badge proposal-status ${p.status}`}>{STATUS_LABEL[p.status]}</span>}
-                {p.conflicts && (
-                  <span className="badge proposal-conflict" title="The draft changed after the base revision of this proposal">
-                    conflicts
-                  </span>
-                )}
+                {p.status !== "open" && <StatusBadge status={p.status} />}
+                {p.conflicts && <ConflictBadge title="The draft changed after the base revision of this proposal">conflicts</ConflictBadge>}
               </span>
             </Link>
           </li>
         ))}
       </ul>
-      {items === null && loading && <div className="list-note">Loading…</div>}
+      {items === null && loading && <Note>Loading…</Note>}
       {more && (
-        <button className="small load-more" disabled={loading} onClick={() => void load(items?.[items.length - 1]?.number)}>
+        <Button variant="outline" size="sm" className="mx-auto" disabled={loading} onClick={() => void load(items?.[items.length - 1]?.number)}>
           {loading ? "Loading…" : "Load more"}
-        </button>
+        </Button>
       )}
-    </div>
+    </Panel>
   );
 }

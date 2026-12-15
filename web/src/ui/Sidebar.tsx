@@ -3,12 +3,23 @@ import type { Schema } from "../model";
 import { tableLabel } from "../inspector/describe";
 import { Search } from "./Search";
 import { type SearchIndex, searchTables } from "./searchIndex";
-import { ENGINE_BADGE, KIND_SHORT } from "./labels";
+import { ENGINE_BADGE, ENGINE_BADGE_CLASS, KIND_SHORT } from "./labels";
+import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { buildTree, flatten } from "./tree";
 import { VirtualList } from "./VirtualList";
 
 const RESULT_CAP = 200;
 const COLUMNS_SHOWN = 6;
+/** Radix Select forbids empty item values: the main diagram ("") travels under this one. */
+const ALL_TABLES = "__all__";
+
+const ROW = "flex h-6 items-center gap-1.5 px-2 whitespace-nowrap cursor-pointer select-none hover:bg-accent";
+const GROW = "min-w-0 flex-1 truncate";
+const MUTED = "text-muted-foreground";
+const KIND = "text-[11px] text-muted-foreground";
+const CARET = "w-2.5 flex-none text-center text-muted-foreground";
 
 interface Props {
   schema: Schema;
@@ -74,16 +85,21 @@ export const Sidebar = memo(function Sidebar(p: Props) {
 
   const diagrams = schema.diagrams;
   return (
-    <div className="sidebar-body">
+    <div className="box-border flex h-full w-[var(--sidebar-w)] flex-col gap-1.5 p-2">
       {diagrams.length > 0 && (
-        <select className="diagram-select" value={p.diagram} onChange={(e) => p.onDiagram(e.target.value)} aria-label="Diagram">
-          <option value="">All tables</option>
-          {diagrams.map((d) => (
-            <option key={d.name} value={d.name}>
-              {d.name} ({d.tables.length})
-            </option>
-          ))}
-        </select>
+        <Select value={p.diagram === "" ? ALL_TABLES : p.diagram} onValueChange={(v) => p.onDiagram(v === ALL_TABLES ? "" : v)}>
+          <SelectTrigger size="sm" className="w-full" aria-label="Diagram">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={ALL_TABLES}>All tables</SelectItem>
+            {diagrams.map((d) => (
+              <SelectItem key={d.name} value={d.name}>
+                {d.name} ({d.tables.length})
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       )}
       <Search
         value={query}
@@ -101,7 +117,7 @@ export const Sidebar = memo(function Sidebar(p: Props) {
       />
       {searching ? (
         <>
-          <div className="list-note">
+          <div className="px-1 text-muted-foreground">
             {result.total === 0 ? "No matches" : `${result.total} ${result.total === 1 ? "table" : "tables"}`}
           </div>
           <VirtualList
@@ -111,7 +127,7 @@ export const Sidebar = memo(function Sidebar(p: Props) {
               const r = resultRows[i]!;
               if (r.kind === "more") {
                 return (
-                  <div key={`m${i}`} className="row more">
+                  <div key={`m${i}`} className={cn(ROW, "cursor-default pl-6 text-muted-foreground hover:bg-transparent")}>
                     {r.text}
                   </div>
                 );
@@ -120,17 +136,20 @@ export const Sidebar = memo(function Sidebar(p: Props) {
               if (r.kind === "column") {
                 const c = t.columns[r.column]!;
                 return (
-                  <div key={`c${i}`} className="row column" onClick={() => p.onPick(r.table)}>
-                    <span className="grow ellipsis">{c.name}</span>
-                    <span className="muted ellipsis">{c.ty.text}</span>
+                  <div key={`c${i}`} className={cn(ROW, "pl-6 text-xs", MUTED)} onClick={() => p.onPick(r.table)}>
+                    <span className={GROW}>{c.name}</span>
+                    <span className="truncate text-muted-foreground">{c.ty.text}</span>
                   </div>
                 );
               }
-              const cls = ["row", "table", selectedSet.has(r.table) ? "selected" : "", r.hit === current ? "active" : ""];
               return (
-                <div key={`t${i}`} className={cls.join(" ")} onClick={() => p.onPick(r.table)}>
-                  <span className="grow ellipsis">{tableLabel(t)}</span>
-                  {KIND_SHORT[t.kind] && <span className="kind">{KIND_SHORT[t.kind]}</span>}
+                <div
+                  key={`t${i}`}
+                  className={cn(ROW, selectedSet.has(r.table) && "bg-selected", r.hit === current && "shadow-[inset_2px_0_0_var(--primary)]")}
+                  onClick={() => p.onPick(r.table)}
+                >
+                  <span className={GROW}>{tableLabel(t)}</span>
+                  {KIND_SHORT[t.kind] && <span className={KIND}>{KIND_SHORT[t.kind]}</span>}
                 </div>
               );
             }}
@@ -149,12 +168,12 @@ export const Sidebar = memo(function Sidebar(p: Props) {
               return (
                 <div
                   key={node.key}
-                  className={`row table${selectedSet.has(node.table) ? " selected" : ""}`}
+                  className={cn(ROW, selectedSet.has(node.table) && "bg-selected")}
                   style={pad}
                   onClick={() => p.onPick(node.table)}
                 >
                   <span
-                    className="caret"
+                    className={CARET}
                     onClick={(e) => {
                       e.stopPropagation();
                       if (caret) toggle(node.key);
@@ -162,21 +181,23 @@ export const Sidebar = memo(function Sidebar(p: Props) {
                   >
                     {caret}
                   </span>
-                  <span className="grow ellipsis">{tableLabel(t)}</span>
-                  {KIND_SHORT[t.kind] && <span className="kind">{KIND_SHORT[t.kind]}</span>}
+                  <span className={GROW}>{tableLabel(t)}</span>
+                  {KIND_SHORT[t.kind] && <span className={KIND}>{KIND_SHORT[t.kind]}</span>}
                 </div>
               );
             }
             return (
-              <div key={node.key} className={`row ${node.kind}`} style={pad} onClick={() => toggle(node.key)}>
-                <span className="caret">{caret}</span>
+              <div key={node.key} className={cn(ROW, "font-semibold")} style={pad} onClick={() => toggle(node.key)}>
+                <span className={CARET}>{caret}</span>
                 {node.kind === "db" ? (
-                  <span className={`badge engine ${node.engine}`}>{ENGINE_BADGE[node.engine]}</span>
+                  <Badge className={cn("rounded-[3px] border-0 px-1 py-0 text-[10px] leading-[15px] text-white", ENGINE_BADGE_CLASS[node.engine])}>
+                    {ENGINE_BADGE[node.engine]}
+                  </Badge>
                 ) : (
-                  <span className="swatch" style={node.color ? { background: node.color } : undefined} />
+                  <span className="size-2 flex-none rounded-[2px] bg-muted-foreground" style={node.color ? { background: node.color } : undefined} />
                 )}
-                <span className="grow ellipsis">{node.label}</span>
-                <span className="muted">{node.count}</span>
+                <span className={GROW}>{node.label}</span>
+                <span className="font-normal text-muted-foreground">{node.count}</span>
               </div>
             );
           }}

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Undo2 } from "lucide-react";
 import type { MouseEvent } from "react";
 import { ApiError } from "../api/client";
 import { atLeast, type Project } from "../api/projects";
@@ -17,6 +18,11 @@ import { useRealtime, useRealtimeConnected } from "../realtime/hooks";
 import { Link, isPlainClick, navigate, proposalPath, proposalsListPath } from "../router";
 import { AuthMenu } from "../ui/AuthMenu";
 import { DiagnosticList } from "../ui/DiagnosticList";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import { ADDED_TEXT, CHANGED_TEXT, REMOVED_TEXT } from "../project/DiffView";
+import { FILE_MARK_BASE, FILE_ROW } from "../project/FileList";
+import { Note } from "../project/Panel";
 import { ConfirmModal } from "../ui/Modal";
 import { RoleBadge } from "../ui/RoleBadge";
 import { ThemeToggle } from "../ui/ThemeToggle";
@@ -25,8 +31,9 @@ import { parseSchema, useViewer } from "../viewer/useViewer";
 import { DiffLegend } from "../viewer/DiffLegend";
 import { ViewerShell } from "../viewer/ViewerShell";
 import { type ApplyMode, ApplyModal, RejectModal } from "./ActionModals";
-import { CHANGE_MARK, STATUS_LABEL, canModify, hasFile } from "./format";
+import { CHANGE_MARK, canModify, hasFile } from "./format";
 import { ReviewPanel } from "./ReviewPanel";
+import { ConflictBadge, StatusBadge } from "./StatusBadge";
 
 type Dialog =
   | { kind: "apply"; mode: ApplyMode }
@@ -270,15 +277,17 @@ export function ProposalReview({ project, number, path, env, onRefresh }: Props)
       className="review"
       header={
         <>
-          <Link to={proposalsListPath(pid)} className="back" title="Back to the project" onClick={onLeave}>
+          <Link to={proposalsListPath(pid)} className="text-sm text-muted-foreground hover:text-foreground" title="Back to the project" onClick={onLeave}>
             ← {project.name}
           </Link>
-          <strong className="ellipsis review-heading">Proposal #{number}</strong>
+          <strong className="truncate">Proposal #{number}</strong>
           <RoleBadge role={project.role} />
-          {proposal && <span className={`badge proposal-status ${proposal.status}`}>{STATUS_LABEL[proposal.status]}</span>}
+          {proposal && <StatusBadge status={proposal.status} />}
           {schema && (
-            <button
-              className="link muted"
+            <Button
+              variant="link"
+              size="sm"
+              className="text-muted-foreground"
               title="Show diagnostics"
               onClick={() => {
                 setSidebarOpen(true);
@@ -286,40 +295,44 @@ export function ProposalReview({ project, number, path, env, onRefresh }: Props)
               }}
             >
               {diagnostics.length} {diagnostics.length === 1 ? "diagnostic" : "diagnostics"}
-            </button>
+            </Button>
           )}
           {editable && <SaveText state={saveState} error={saveError} dirty={dirty} />}
-          {shownError && <span className="error ellipsis">{shownError}</span>}
-          <span className="grow" />
+          {shownError && <span className="truncate text-sm text-destructive">{shownError}</span>}
+          <span className="flex-1" />
           {doc && (
-            <button
+            <Button
+              variant="outline"
+              size="sm"
               aria-pressed={editor.open}
               title={`${editor.open ? "Hide" : "Show"} the source${editable ? "" : " (read only)"}`}
               onClick={editor.toggle}
             >
               {editable ? "Edit" : "Source"}
-            </button>
+            </Button>
           )}
           {editable && (
-            <button className={dirty ? "primary" : undefined} disabled={!dirty || saveState === "saving"} onClick={() => void save()} title="Save this file of the proposal (Ctrl/Cmd+S)">
+            <Button variant={dirty ? "default" : "outline"} size="sm" disabled={!dirty || saveState === "saving"} onClick={() => void save()} title="Save this file of the proposal (Ctrl/Cmd+S)">
               Save
-            </button>
+            </Button>
           )}
           {open && mayEdit && (
             <>
-              <button title="Put the proposed files into the draft" onClick={() => setDialog({ kind: "apply", mode: "draft" })}>
+              <Button variant="outline" size="sm" title="Put the proposed files into the draft" onClick={() => setDialog({ kind: "apply", mode: "draft" })}>
                 Apply to draft
-              </button>
-              <button className="primary" title="Apply and publish a revision" onClick={() => setDialog({ kind: "apply", mode: "publish" })}>
+              </Button>
+              <Button size="sm" title="Apply and publish a revision" onClick={() => setDialog({ kind: "apply", mode: "publish" })}>
                 Apply &amp; publish
-              </button>
-              <button onClick={() => setDialog({ kind: "reject" })}>Reject</button>
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => setDialog({ kind: "reject" })}>
+                Reject
+              </Button>
             </>
           )}
           {open && isAuthor && (
-            <button onClick={() => setDialog({ kind: "withdraw" })} title="Close the proposal without applying it">
+            <Button variant="outline" size="sm" onClick={() => setDialog({ kind: "withdraw" })} title="Close the proposal without applying it">
               Withdraw
-            </button>
+            </Button>
           )}
           <ThemeToggle pref={env.theme.pref} onChange={env.theme.setPref} />
           <AuthMenu user={user} onUser={env.auth.setUser} onSignOut={env.auth.signOut} />
@@ -347,8 +360,8 @@ export function ProposalReview({ project, number, path, env, onRefresh }: Props)
             onLeave={onLeave}
           />
         ) : (
-          <div className="inspector-body">
-            <div className={`list-note${loadError ? " error" : ""}`}>{loadError ?? "Loading…"}</div>
+          <div className="w-(--inspector-w) p-3">
+            <Note error={!!loadError}>{loadError ?? "Loading…"}</Note>
           </div>
         )
       }
@@ -409,10 +422,10 @@ export function ProposalReview({ project, number, path, env, onRefresh }: Props)
 }
 
 function SaveText({ state, error, dirty }: { state: SaveState; error: string | null; dirty: boolean }) {
-  if (state === "error" && error) return <span className="error ellipsis">Save failed: {error}</span>;
-  if (state === "saving") return <span className="muted save-state">Saving…</span>;
-  if (dirty) return <span className="muted save-state dirty">Unsaved changes</span>;
-  if (state === "saved") return <span className="muted save-state">Saved</span>;
+  if (state === "error" && error) return <span className="truncate text-sm text-destructive">Save failed: {error}</span>;
+  if (state === "saving") return <span className="text-xs whitespace-nowrap text-muted-foreground">Saving…</span>;
+  if (dirty) return <span className="text-xs whitespace-nowrap text-muted-foreground">Unsaved changes</span>;
+  if (state === "saved") return <span className="text-xs whitespace-nowrap text-muted-foreground">Saved</span>;
   return null;
 }
 
@@ -433,32 +446,32 @@ function ReviewFiles({
   onRevert: (path: string) => void;
 }) {
   return (
-    <div className="files">
-      <div className="files-head">
+    <div className="flex flex-col">
+      <div className="px-3 py-2 text-xs font-semibold text-muted-foreground uppercase">
         <span>Files in the proposal</span>
       </div>
       {proposal === null ? (
-        <div className="list-note">Loading…</div>
+        <div className="px-3 py-1">
+          <Note>Loading…</Note>
+        </div>
       ) : (
-        <ul className="plain">
+        <ul className="m-0 list-none p-0">
           {proposal.files.map((f) => (
-            <li key={f.path} className={`file${f.path === active ? " active" : ""}`}>
-              <span className={`file-change ${f.change}`} title={f.change}>
+            <li key={f.path} className={cn(FILE_ROW, f.path === active && "bg-selected")}>
+              <span className={cn(FILE_MARK_BASE, f.change === "added" ? ADDED_TEXT : f.change === "deleted" ? REMOVED_TEXT : CHANGED_TEXT)} title={f.change}>
                 {CHANGE_MARK[f.change]}
               </span>
-              <Link to={proposalPath(projectId, proposal.number, f.path)} className="ellipsis" title={f.path} onClick={onLeave}>
+              <Link to={proposalPath(projectId, proposal.number, f.path)} className="min-w-0 flex-1 truncate" title={f.path} onClick={onLeave}>
                 {f.path}
               </Link>
               {proposal.conflicts.some((c) => c.path === f.path) && (
-                <span className="badge proposal-conflict" title="The draft changed this file after the base revision">
-                  conflict
-                </span>
+                <ConflictBadge title="The draft changed this file after the base revision">conflict</ConflictBadge>
               )}
               {canRevert && (
-                <span className="actions">
-                  <button className="icon" title="Revert this file's change" aria-label={`Revert ${f.path}`} onClick={() => onRevert(f.path)}>
-                    ↺
-                  </button>
+                <span className="flex flex-none opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
+                  <Button variant="ghost" size="icon-xs" title="Revert this file's change" aria-label={`Revert ${f.path}`} onClick={() => onRevert(f.path)}>
+                    <Undo2 />
+                  </Button>
                 </span>
               )}
             </li>

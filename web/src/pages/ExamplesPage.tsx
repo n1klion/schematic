@@ -5,6 +5,8 @@ import { ThemeToggle } from "../ui/ThemeToggle";
 import { AuthMenu } from "../ui/AuthMenu";
 import type { Env } from "../ui/env";
 import { Link } from "../router";
+import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useViewer } from "../viewer/useViewer";
 import { ViewerShell } from "../viewer/ViewerShell";
 
@@ -41,16 +43,23 @@ export function ExamplesPage({ env }: { env: Env }) {
       editorOpen={editor.open}
       header={
         <>
-          <Link to="/" className="brand">
-            <strong>Schematic</strong>
+          <Link to="/" className="text-base font-semibold tracking-tight">
+            Schematic
           </Link>
-          <select value={name} onChange={(e) => setName(e.target.value)}>
-            {[...Object.keys(examples), ...(src ? [src] : [])].map((k) => (
-              <option key={k}>{k}</option>
-            ))}
-          </select>
+          <Select value={name} onValueChange={setName}>
+            <SelectTrigger size="sm" aria-label="Example">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {[...Object.keys(examples), ...(src ? [src] : [])].map((k) => (
+                <SelectItem key={k} value={k}>
+                  {k}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
           {schema && (
-            <span className="muted stats" data-testid="stats">
+            <span className="truncate text-xs text-muted-foreground" data-testid="stats">
               {schema.tables.length} tables · {schema.refs.length} refs · {schema.diagnostics.length} diagnostics ·{" "}
               {Object.entries(timings)
                 .map(([k, t]) => `${k} ${t.toFixed(1)} ms`)
@@ -58,12 +67,12 @@ export function ExamplesPage({ env }: { env: Env }) {
             </span>
           )}
           {doc && (
-            <button aria-pressed={editor.open} title="Show the source (read only)" onClick={editor.toggle}>
+            <Button variant={editor.open ? "secondary" : "outline"} size="sm" aria-pressed={editor.open} title="Show the source (read only)" onClick={editor.toggle}>
               Editor
-            </button>
+            </Button>
           )}
           {selected.length > 0 && <span data-testid="selection">{selected.length} selected</span>}
-          {error && <span className="error">{error}</span>}
+          {error && <span className="text-sm text-destructive">{error}</span>}
           <ThemeToggle pref={env.theme.pref} onChange={env.theme.setPref} />
           <AuthMenu user={env.auth.user} onUser={env.auth.setUser} onSignOut={env.auth.signOut} />
         </>

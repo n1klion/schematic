@@ -1,4 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
+import { ArrowLeft, ChevronDown, ChevronRight } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Separator } from "@/components/ui/separator";
+import { cn } from "@/lib/utils";
+import { Note, Panel, PanelClose, PanelTitle } from "../project/Panel";
 import { AuthorName } from "../ui/AuthorName";
 import {
   type Comment,
@@ -94,48 +99,44 @@ export function ThreadPanel({ projectId, anchor, compose, who, refreshKey, onMut
   const composeOpen = mayWrite && (composing || (threads !== null && threads.length === 0));
 
   return (
-    <div className="inspector-body comments-panel">
-      <div className="panel-head">
-        {onBack && (
-          <button className="icon" title="Back to all comments" aria-label="Back to all comments" onClick={onBack}>
-            ←
-          </button>
-        )}
-        <h2 className="ellipsis" title={anchorLabel({ table, column })}>
-          {anchorLabel({ table, column })}
-        </h2>
-        <span className="grow" />
-        <button className="icon" title="Close" aria-label="Close comments" onClick={onClose}>
-          ✕
-        </button>
-      </div>
-      <div className="muted ellipsis" title={filePath}>
+    <Panel
+      header={
+        <>
+          {onBack && (
+            <Button variant="ghost" size="icon-sm" title="Back to all comments" aria-label="Back to all comments" onClick={onBack}>
+              <ArrowLeft />
+            </Button>
+          )}
+          <PanelTitle title={anchorLabel({ table, column })}>{anchorLabel({ table, column })}</PanelTitle>
+          <PanelClose label="Close comments" title="Close" onClick={onClose} />
+        </>
+      }
+    >
+      <div className="truncate text-sm text-muted-foreground" title={filePath}>
         {filePath}
       </div>
       {onShow && (
-        <button className="small show-on-canvas" onClick={onShow}>
+        <Button variant="outline" size="sm" className="self-start" onClick={onShow}>
           Show on canvas
-        </button>
+        </Button>
       )}
       {notice && (
-        <div className="notice" role="status">
+        <div className="rounded-md border border-l-4 border-warning bg-warning/10 px-2.5 py-1.5 text-sm" role="status">
           {notice}.
         </div>
       )}
       {error && (
-        <div className="error list-note" role="alert">
+        <Note error role="alert">
           {error}
-        </div>
+        </Note>
       )}
 
       {!canComment(who) && (
-        <div className="muted comment-hint">
+        <div className="text-xs text-muted-foreground">
           {who.userId === null ? (
-            <>
-              <button className="link" onClick={onSignIn}>
-                Sign in to comment
-              </button>
-            </>
+            <Button variant="link" size="xs" className="h-auto p-0" onClick={onSignIn}>
+              Sign in to comment
+            </Button>
           ) : (
             "You can read comments but not write them."
           )}
@@ -143,12 +144,12 @@ export function ThreadPanel({ projectId, anchor, compose, who, refreshKey, onMut
       )}
 
       {mayWrite && !composeOpen && (
-        <button className="small" onClick={() => setComposing(true)}>
+        <Button variant="outline" size="sm" className="self-start" onClick={() => setComposing(true)}>
           New thread
-        </button>
+        </Button>
       )}
       {composeOpen && (
-        <div className="thread new-thread">
+        <div className="flex flex-col gap-2 rounded-md border border-border p-2">
           <CommentBox
             autoFocus
             placeholder={column === null ? `Comment on ${table}` : `Comment on ${table}.${column}`}
@@ -163,16 +164,16 @@ export function ThreadPanel({ projectId, anchor, compose, who, refreshKey, onMut
         </div>
       )}
 
-      {threads === null && !error && <div className="list-note">Loading…</div>}
-      {threads?.length === 0 && !mayWrite && <div className="list-note">No comments here yet.</div>}
+      {threads === null && !error && <Note>Loading…</Note>}
+      {threads?.length === 0 && !mayWrite && <Note>No comments here yet.</Note>}
       {open.map((t) => (
         <ThreadView key={t.id} thread={t} projectId={projectId} who={who} act={act} onDelete={(c) => setDeleting({ thread: t, comment: c })} />
       ))}
       {resolved.length > 0 && (
         <>
-          <button className="link muted resolved-toggle" aria-expanded={showResolved} onClick={() => setShowResolved((s) => !s)}>
-            {showResolved ? "▾" : "▸"} Resolved ({resolved.length})
-          </button>
+          <Button variant="ghost" size="xs" className="self-start text-muted-foreground" aria-expanded={showResolved} onClick={() => setShowResolved((s) => !s)}>
+            {showResolved ? <ChevronDown /> : <ChevronRight />} Resolved ({resolved.length})
+          </Button>
           {showResolved &&
             resolved.map((t) => (
               <ThreadView key={t.id} thread={t} projectId={projectId} who={who} act={act} onDelete={(c) => setDeleting({ thread: t, comment: c })} />
@@ -192,7 +193,7 @@ export function ThreadPanel({ projectId, anchor, compose, who, refreshKey, onMut
           }}
         />
       )}
-    </div>
+    </Panel>
   );
 }
 
@@ -208,33 +209,33 @@ function ThreadView({ thread, projectId, who, act, onDelete }: ThreadViewProps) 
   const isResolved = thread.resolved_at !== null;
   const [editing, setEditing] = useState<string | null>(null);
   return (
-    <section className={`thread${isResolved ? " resolved" : ""}`}>
-      <div className="thread-head">
-        <span className="muted">
+    <section className={cn("flex flex-col gap-2 rounded-md border border-border p-2", isResolved && "opacity-80")}>
+      <div className="flex items-center justify-between gap-1.5">
+        <span className="text-sm text-muted-foreground">
           {isResolved ? `Resolved${thread.resolved_by ? ` by ${thread.resolved_by.name}` : ""} ${relativeTime(thread.resolved_at!)}` : "Open"}
         </span>
         {canResolve(who, thread) && (
-          <button className="small" onClick={() => void act(() => (isResolved ? reopenThread(projectId, thread.id) : resolveThread(projectId, thread.id)))}>
+          <Button variant="outline" size="xs" onClick={() => void act(() => (isResolved ? reopenThread(projectId, thread.id) : resolveThread(projectId, thread.id)))}>
             {isResolved ? "Reopen" : "Resolve"}
-          </button>
+          </Button>
         )}
       </div>
-      <ul className="plain comments">
+      <ul className="m-0 flex list-none flex-col gap-2 p-0">
         {thread.comments.map((c) => (
-          <li key={c.id} className="comment">
-            <div className="comment-meta">
+          <li key={c.id} className="flex flex-col gap-1">
+            <div className="flex items-baseline gap-1.5 text-sm">
               <AuthorName person={c.author?.name} agent={c.agent} fallback="deleted user" />
-              <span className="muted" title={c.created_at}>
+              <span className="text-xs text-muted-foreground" title={c.created_at}>
                 {relativeTime(c.created_at)}
               </span>
               {c.edited_at && !c.deleted && (
-                <span className="muted" title={`Edited ${c.edited_at}`}>
+                <span className="text-xs text-muted-foreground" title={`Edited ${c.edited_at}`}>
                   (edited)
                 </span>
               )}
             </div>
             {c.deleted ? (
-              <div className="muted">Comment deleted.</div>
+              <div className="text-sm text-muted-foreground">Comment deleted.</div>
             ) : editing === c.id ? (
               <CommentBox
                 autoFocus
@@ -249,25 +250,26 @@ function ThreadView({ thread, projectId, who, act, onDelete }: ThreadViewProps) 
                 }}
               />
             ) : (
-              <div className="comment-body">{c.body}</div>
+              <div className="text-sm break-words whitespace-pre-wrap">{c.body}</div>
             )}
             {!c.deleted && editing !== c.id && (canEditComment(who, c) || canDeleteComment(who, c)) && (
-              <div className="comment-actions">
+              <div className="flex items-baseline gap-2">
                 {canEditComment(who, c) && (
-                  <button className="link muted" onClick={() => setEditing(c.id)}>
+                  <Button variant="link" size="xs" className="h-auto p-0 text-muted-foreground" onClick={() => setEditing(c.id)}>
                     Edit
-                  </button>
+                  </Button>
                 )}
                 {canDeleteComment(who, c) && (
-                  <button className="link muted" onClick={() => onDelete(c)}>
+                  <Button variant="link" size="xs" className="h-auto p-0 text-muted-foreground" onClick={() => onDelete(c)}>
                     Delete
-                  </button>
+                  </Button>
                 )}
               </div>
             )}
           </li>
         ))}
       </ul>
+      {canComment(who) && <Separator />}
       {canComment(who) && (
         <CommentBox
           placeholder="Reply…"

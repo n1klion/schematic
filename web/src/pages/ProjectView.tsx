@@ -53,7 +53,14 @@ import { ContextMenu, type MenuItem } from "../ui/ContextMenu";
 import { DiagnosticList } from "../ui/DiagnosticList";
 import { ConfirmModal, TextPromptModal } from "../ui/Modal";
 import { RoleBadge } from "../ui/RoleBadge";
-import { ThemeToggle } from "../ui/ThemeToggle";
+import { ThemeMenu } from "../ui/ThemeToggle";
+import { IconButton } from "../ui/IconButton";
+import { Banner, CanvasNote } from "../ui/Banner";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
+import { ArrowLeft, Code, Ellipsis, GitCompareArrows, GitPullRequest, History, MessageSquare, Share2, TriangleAlert } from "lucide-react";
 import type { Env } from "../ui/env";
 import { DiffLegend } from "../viewer/DiffLegend";
 import { type CanvasEvents, parseSchema, useViewer } from "../viewer/useViewer";
@@ -606,118 +613,170 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
   const sourceReadOnly = !canEdit || readOnly;
   const shownError = fileError ?? viewer.error;
 
+  const toggleChanges = () => navigate(`${location.pathname}${changesOn ? "" : "?changes=1"}`, { replace: true });
+  const toggleComments = () => {
+    setHistoryOpen(false);
+    setProposalsOpen(false);
+    setCpanel((c) => (c?.kind === "list" ? null : { kind: "list" }));
+  };
+  const toggleHistory = () => {
+    setCpanel(null);
+    setProposalsOpen(false);
+    setHistoryOpen((o) => !o);
+  };
+  const toggleProposals = () => {
+    setCpanel(null);
+    setHistoryOpen(false);
+    setProposalsOpen((o) => !o);
+  };
+
   return (
     <ViewerShell
       viewer={viewer}
       header={
         <>
           {user ? (
-            <Link to="/" className="back" title="All projects">
-              ← Projects
-            </Link>
+            <Button asChild variant="ghost" size="sm" className="shrink-0 gap-1 px-2 text-primary">
+              <Link to="/" title="All projects">
+                <ArrowLeft />
+                Projects
+              </Link>
+            </Button>
           ) : (
-            <Link to="/" className="brand">
-              <strong>Schematic</strong>
+            <Link to="/" className="shrink-0 font-semibold whitespace-nowrap">
+              Schematic
             </Link>
           )}
-          <ProjectName project={project} canEdit={canEdit} onProject={onProject} />
-          <RoleBadge role={project.role} />
-          {!canEdit && <span className="muted">View only</span>}
-          {schema && (
-            <button
-              className="link muted"
-              title="Show diagnostics"
-              onClick={() => {
-                setSidebarOpen(true);
-                setDiagOpen((o) => !o);
-              }}
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <ProjectName project={project} canEdit={canEdit} onProject={onProject} />
+            <RoleBadge role={project.role} />
+            {!canEdit && <span className="hidden text-muted-foreground xl:inline">View only</span>}
+            <StatusText project={project} viewing={revision?.number ?? null} />
+            {canEdit && !readOnly && <SaveIndicator state={saveState} error={saveError} />}
+            {viewer.selected.length > 0 && (
+              <span data-testid="selection" className="hidden whitespace-nowrap text-muted-foreground xl:inline">
+                {viewer.selected.length} selected
+              </span>
+            )}
+            {shownError && <span className="min-w-0 truncate text-destructive">{shownError}</span>}
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            {schema && (
+              <IconButton
+                label={`${diagnostics.length} ${diagnostics.length === 1 ? "diagnostic" : "diagnostics"}`}
+                tip="Show diagnostics"
+                className={cn("w-auto gap-1 px-2", diagnostics.length > 0 && "text-warning")}
+                onClick={() => {
+                  setSidebarOpen(true);
+                  setDiagOpen((o) => !o);
+                }}
+              >
+                <TriangleAlert />
+                <span className="tabular-nums">{diagnostics.length}</span>
+              </IconButton>
+            )}
+            {joinRole && (
+              <Button size="sm" onClick={() => void join()}>
+                Join project
+              </Button>
+            )}
+            {doc && (
+              <IconButton
+                label="Editor"
+                tip={`${editor.open ? "Hide" : "Show"} the source${sourceReadOnly ? " (read only)" : ""} (${/Mac/.test(navigator.userAgent) ? "⌘E" : "Ctrl+E"})`}
+                pressed={editor.open}
+                onClick={editor.toggle}
+                className="max-lg:hidden"
+              >
+                <Code />
+              </IconButton>
+            )}
+            {!readOnly && latest !== null && (
+              <IconButton
+                label="Show unpublished changes"
+                tip={
+                  changesOn
+                    ? `Stop highlighting the changes since revision ${latest}`
+                    : `Highlight what the draft changes since revision ${latest}: new, changed and removed tables`
+                }
+                pressed={changesOn}
+                onClick={toggleChanges}
+                className="max-lg:hidden"
+              >
+                <GitCompareArrows />
+              </IconButton>
+            )}
+            <IconButton
+              label="Comments"
+              tip="Comments of the project"
+              pressed={cpanel !== null}
+              onClick={toggleComments}
+              className="max-lg:hidden"
             >
-              {diagnostics.length} {diagnostics.length === 1 ? "diagnostic" : "diagnostics"}
-            </button>
-          )}
-          {canEdit && !readOnly && <SaveIndicator state={saveState} error={saveError} />}
-          <StatusText project={project} viewing={revision?.number ?? null} />
-          {viewer.selected.length > 0 && <span data-testid="selection">{viewer.selected.length} selected</span>}
-          {shownError && <span className="error ellipsis">{shownError}</span>}
-          <span className="grow" />
-          {joinRole && (
-            <button className="primary" onClick={() => void join()}>
-              Join project
-            </button>
-          )}
-          {doc && (
-            <button
-              aria-pressed={editor.open}
-              title={`${editor.open ? "Hide" : "Show"} the source${sourceReadOnly ? " (read only)" : ""} (${/Mac/.test(navigator.userAgent) ? "⌘E" : "Ctrl+E"})`}
-              onClick={editor.toggle}
-            >
-              Editor
-            </button>
-          )}
-          {!readOnly && latest !== null && (
-            <button
-              aria-pressed={changesOn}
-              title={
-                changesOn
-                  ? `Stop highlighting the changes since revision ${latest}`
-                  : `Highlight what the draft changes since revision ${latest}: new, changed and removed tables`
-              }
-              onClick={() => navigate(`${location.pathname}${changesOn ? "" : "?changes=1"}`, { replace: true })}
-            >
-              Show unpublished changes
-            </button>
-          )}
-          {canEdit && !readOnly && (
-            <button
-              className={project.has_unpublished_changes ? "primary" : undefined}
-              disabled={!project.has_unpublished_changes}
-              title={
-                project.has_unpublished_changes
-                  ? "Publish the draft as a new revision"
-                  : project.latest_revision !== null
-                    ? `No changes since revision ${project.latest_revision}`
-                    : "Nothing to publish yet"
-              }
-              onClick={() => setDialog({ kind: "publish" })}
-            >
-              Publish
-            </button>
-          )}
-          <button
-            aria-pressed={cpanel !== null}
-            title="Comments of the project"
-            onClick={() => {
-              setHistoryOpen(false);
-              setProposalsOpen(false);
-                        setCpanel((c) => (c?.kind === "list" ? null : { kind: "list" }));
-            }}
-          >
-            Comments{totalOpen(comments.counts) > 0 ? ` (${totalOpen(comments.counts)})` : ""}
-          </button>
-          <button
-            aria-pressed={historyOpen}
-            onClick={() => {
-              setCpanel(null);
-              setProposalsOpen(false);
-              setHistoryOpen((o) => !o);
-            }}
-          >
-            History
-          </button>
-          <button
-            aria-pressed={proposalsOpen}
-            title="Changes proposed for review"
-            onClick={() => {
-              setCpanel(null);
-              setHistoryOpen(false);
-                        setProposalsOpen((o) => !o);
-            }}
-          >
-            Proposals{openProposals > 0 ? <span className="count-badge">{openProposals}</span> : null}
-          </button>
-          {canEdit && <button onClick={() => setDialog({ kind: "share" })}>Share</button>}
-          <ThemeToggle pref={env.theme.pref} onChange={env.theme.setPref} />
-          <AuthMenu user={user} onUser={env.auth.setUser} onSignOut={env.auth.signOut} />
+              <MessageSquare />
+              {totalOpen(comments.counts) > 0 && <CountDot n={totalOpen(comments.counts)} />}
+            </IconButton>
+            <IconButton label="History" tip="Revision history" pressed={historyOpen} onClick={toggleHistory} className="max-lg:hidden">
+              <History />
+            </IconButton>
+            <IconButton label="Proposals" tip="Changes proposed for review" pressed={proposalsOpen} onClick={toggleProposals} className="max-lg:hidden">
+              <GitPullRequest />
+              {openProposals > 0 && <CountDot n={openProposals} />}
+            </IconButton>
+            {canEdit && (
+              <Button variant="outline" size="sm" onClick={() => setDialog({ kind: "share" })}>
+                <Share2 />
+                Share
+              </Button>
+            )}
+            {canEdit && !readOnly && (
+              <Button
+                size="sm"
+                variant={project.has_unpublished_changes ? "default" : "outline"}
+                disabled={!project.has_unpublished_changes}
+                title={
+                  project.has_unpublished_changes
+                    ? "Publish the draft as a new revision"
+                    : project.latest_revision !== null
+                      ? `No changes since revision ${project.latest_revision}`
+                      : "Nothing to publish yet"
+                }
+                onClick={() => setDialog({ kind: "publish" })}
+              >
+                Publish
+              </Button>
+            )}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon-sm" aria-label="More" className="lg:hidden">
+                  <Ellipsis />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {doc && (
+                  <DropdownMenuCheckboxItem checked={editor.open} onCheckedChange={() => editor.toggle()}>
+                    Editor
+                  </DropdownMenuCheckboxItem>
+                )}
+                {!readOnly && latest !== null && (
+                  <DropdownMenuCheckboxItem checked={changesOn} onCheckedChange={() => toggleChanges()}>
+                    Show unpublished changes
+                  </DropdownMenuCheckboxItem>
+                )}
+                <DropdownMenuCheckboxItem checked={cpanel !== null} onCheckedChange={() => toggleComments()}>
+                  Comments{totalOpen(comments.counts) > 0 ? ` (${totalOpen(comments.counts)})` : ""}
+                </DropdownMenuCheckboxItem>
+                <DropdownMenuCheckboxItem checked={historyOpen} onCheckedChange={() => toggleHistory()}>
+                  History
+                </DropdownMenuCheckboxItem>
+                <DropdownMenuCheckboxItem checked={proposalsOpen} onCheckedChange={() => toggleProposals()}>
+                  Proposals{openProposals > 0 ? ` (${openProposals})` : ""}
+                </DropdownMenuCheckboxItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <ThemeMenu pref={env.theme.pref} onChange={env.theme.setPref} />
+            <AuthMenu user={user} onUser={env.auth.setUser} onSignOut={env.auth.signOut} />
+          </div>
         </>
       }
       sidebarTop={
@@ -791,7 +850,7 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
       }
       sidebarBottom={
         diagOpen && diagnostics.length > 0 ? (
-          <div className="diag-panel">
+          <div className="max-h-[38%] flex-none overflow-y-auto border-t p-2">
             <DiagnosticList items={diagnostics} onPick={doc ? editor.gotoDiagnostic : undefined} />
           </div>
         ) : null
@@ -801,12 +860,14 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
       overlay={
         <>
           {revision && (
-            <div className="banner revision-banner" role="status">
+            <Banner role="status" className="max-w-[90%]">
               <span>
                 Viewing revision {revision.number}
                 {rev ? ` — ${rev.message}` : ""}
               </span>
-              <button onClick={backToDraft}>Back to draft</button>
+              <Button size="sm" onClick={backToDraft}>
+                Back to draft
+              </Button>
               <CompareControl
                 projectId={pid}
                 viewing={revision.number}
@@ -818,42 +879,46 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
               />
               {compareTarget && (
                 <>
-                  <span className="muted">{compareTitle(compareTarget, revision.number)}</span>
-                  <button className="plain" aria-pressed={diffPanelOpen} title="Show the list of changes" onClick={() => setDiffPanelOpen((o) => !o)}>
+                  <span className="text-muted-foreground">{compareTitle(compareTarget, revision.number)}</span>
+                  <Button variant="outline" size="sm" aria-pressed={diffPanelOpen} title="Show the list of changes" onClick={() => setDiffPanelOpen((o) => !o)}>
                     Changes
-                  </button>
+                  </Button>
                 </>
               )}
               {canEdit && (
-                <button className="plain" onClick={() => setDialog({ kind: "restore", number: revision.number })}>
+                <Button variant="outline" size="sm" onClick={() => setDialog({ kind: "restore", number: revision.number })}>
                   Restore this revision
-                </button>
+                </Button>
               )}
-            </div>
+            </Banner>
           )}
           {conflict && !readOnly && (
-            <div className="banner" role="alert">
+            <Banner role="alert">
               <span>This file was changed elsewhere.</span>
-              <button onClick={() => void reload()}>Reload (discard my changes)</button>
-              <button className="plain" onClick={() => void overwrite()}>
+              <Button size="sm" onClick={() => void reload()}>
+                Reload (discard my changes)
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => void overwrite()}>
                 Overwrite
-              </button>
-            </div>
+              </Button>
+            </Banner>
           )}
           {remoteUpdate && !conflict && !readOnly && (
-            <div className="banner" role="status">
+            <Banner role="status">
               <span>Updated by someone.</span>
-              <button onClick={() => void reload()}>Reload</button>
-              <button className="plain" onClick={() => setRemoteUpdate(false)}>
+              <Button size="sm" onClick={() => void reload()}>
+                Reload
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => setRemoteUpdate(false)}>
                 Dismiss
-              </button>
-            </div>
+              </Button>
+            </Banner>
           )}
-          {!readOnly && files && files.length === 0 && !fileId && <div className="canvas-note">This project has no files{canEdit ? " yet." : "."}</div>}
+          {!readOnly && files && files.length === 0 && !fileId && <CanvasNote>This project has no files{canEdit ? " yet." : "."}</CanvasNote>}
           {viewer.marks && (
             <DiffLegend marks={viewer.marks} theme={env.theme.effective} labels={revision && compareTarget ? legendLabels(compareTarget, revision.number) : undefined} />
           )}
-          {loading && !schema && <div className="canvas-note">Loading…</div>}
+          {loading && !schema && <CanvasNote>Loading…</CanvasNote>}
         </>
       }
     >
@@ -945,10 +1010,19 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
   );
 }
 
+function CountDot({ n }: { n: number }) {
+  return (
+    <span className="pointer-events-none absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] leading-none font-medium text-primary-foreground">
+      {n}
+    </span>
+  );
+}
+
 function StatusText({ project, viewing }: { project: Project; viewing: number | null }) {
-  if (viewing !== null) return <span className="muted status-text">Revision {viewing}</span>;
-  if (project.has_unpublished_changes) return <span className="status-text unpublished">Draft · unpublished changes</span>;
-  if (project.latest_revision !== null) return <span className="muted status-text">Revision {project.latest_revision}</span>;
+  const cls = "hidden whitespace-nowrap text-muted-foreground xl:inline";
+  if (viewing !== null) return <span className={cls}>Revision {viewing}</span>;
+  if (project.has_unpublished_changes) return <span className="hidden whitespace-nowrap text-warning xl:inline">Draft · unpublished changes</span>;
+  if (project.latest_revision !== null) return <span className={cls}>Revision {project.latest_revision}</span>;
   return null;
 }
 
@@ -970,22 +1044,22 @@ function RevisionFiles({
 }) {
   const { marks, removed } = markFiles(rev?.files ?? [], compare ? diff : null);
   const entry = (path: string, mark: FileMark | undefined) => (
-    <li key={path} className={`file${path === active ? " active" : ""}`}>
+    <li key={path} className={cn("flex h-6 items-center gap-1.5 px-3", path === active ? "bg-selected" : "hover:bg-accent")}>
       <FileMarkSymbol mark={mark} />
-      <Link to={revisionPath(projectId, number, path, compare)} className="ellipsis" title={mark === "removed" ? `${path} (not in this revision)` : path}>
+      <Link to={revisionPath(projectId, number, path, compare)} className="min-w-0 flex-1 truncate" title={mark === "removed" ? `${path} (not in this revision)` : path}>
         {path}
       </Link>
     </li>
   );
   return (
-    <div className="files">
-      <div className="files-head">
+    <div className="max-h-[40%] flex-none overflow-y-auto border-b py-1">
+      <div className="px-3 py-1 text-xs font-medium text-muted-foreground">
         <span>Files in revision {number}</span>
       </div>
       {rev === null ? (
-        <div className="list-note">Loading…</div>
+        <div className="px-3 text-muted-foreground">Loading…</div>
       ) : (
-        <ul className="plain">
+        <ul className="m-0 list-none p-0">
           {rev.files.map((f) => entry(f.path, marks.get(f.path)))}
           {removed.map((p) => entry(p, "removed"))}
         </ul>
@@ -995,10 +1069,11 @@ function RevisionFiles({
 }
 
 function SaveIndicator({ state, error }: { state: FileSaveState; error: string | null }) {
-  if (state === "error" && error) return <span className="error ellipsis">Save failed: {error}</span>;
-  if (state === "dirty" || state === "conflict") return <span className="muted save-state dirty">Unsaved changes</span>;
-  if (state === "saving") return <span className="muted save-state">Saving…</span>;
-  if (state === "saved") return <span className="muted save-state">Saved</span>;
+  const cls = "hidden whitespace-nowrap text-muted-foreground xl:inline";
+  if (state === "error" && error) return <span className="min-w-0 truncate text-destructive">Save failed: {error}</span>;
+  if (state === "dirty" || state === "conflict") return <span className={cls}>Unsaved changes</span>;
+  if (state === "saving") return <span className={cls}>Saving…</span>;
+  if (state === "saved") return <span className={cls}>Saved</span>;
   return null;
 }
 
@@ -1024,11 +1099,11 @@ function ProjectName({ project, canEdit, onProject }: { project: Project; canEdi
     }
   };
 
-  if (!canEdit) return <strong className="project-name ellipsis">{project.name}</strong>;
+  if (!canEdit) return <strong className="min-w-0 truncate" title={project.name}>{project.name}</strong>;
   if (!editing) {
     return (
       <button
-        className="link project-name ellipsis"
+        className="min-w-0 truncate rounded-md px-1.5 py-0.5 hover:bg-accent"
         title="Rename project"
         onClick={() => {
           done.current = false;
@@ -1043,8 +1118,8 @@ function ProjectName({ project, canEdit, onProject }: { project: Project; canEdi
   }
   return (
     <>
-      <input
-        className="name-input"
+      <Input
+        className="h-7 w-56 max-w-full"
         autoFocus
         value={value}
         maxLength={100}
@@ -1060,7 +1135,7 @@ function ProjectName({ project, canEdit, onProject }: { project: Project; canEdi
           }
         }}
       />
-      {error && <span className="error">{error}</span>}
+      {error && <span className="text-destructive">{error}</span>}
     </>
   );
 }

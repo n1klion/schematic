@@ -3,6 +3,7 @@ import { ApiError } from "../api/client";
 import { resolveShare } from "../api/projects";
 import { setShareToken } from "../api/shareToken";
 import { Link, navigate } from "../router";
+import { ErrorText } from "../ui/Modal";
 import type { Env } from "../ui/env";
 import { PageShell } from "./PageShell";
 
@@ -29,14 +30,14 @@ export function SharePage({ token, env }: { token: string; env: Env }) {
   return (
     <PageShell env={env}>
       {error ? (
-        <div className="empty">
-          <p className="error" role="alert">
-            {error}
-          </p>
-          <Link to="/">Go to the start page</Link>
+        <div className="flex flex-col items-center gap-3 py-12 text-center">
+          <ErrorText>{error}</ErrorText>
+          <Link to="/" className="text-sm text-primary hover:underline">
+            Go to the start page
+          </Link>
         </div>
       ) : (
-        <p className="muted">Opening the shared project…</p>
+        <p className="text-sm text-muted-foreground">Opening the shared project…</p>
       )}
     </PageShell>
   );
@@ -45,9 +46,11 @@ export function SharePage({ token, env }: { token: string; env: Env }) {
 export function NotFoundPage({ env }: { env: Env }) {
   return (
     <PageShell env={env}>
-      <div className="empty">
-        <p>Page not found.</p>
-        <Link to="/">Go to the start page</Link>
+      <div className="flex flex-col items-center gap-3 py-12 text-center">
+        <p className="text-muted-foreground">Page not found.</p>
+        <Link to="/" className="text-sm text-primary hover:underline">
+          Go to the start page
+        </Link>
       </div>
     </PageShell>
   );

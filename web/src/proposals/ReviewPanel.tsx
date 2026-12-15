@@ -7,7 +7,14 @@ import { DiffView } from "../project/DiffView";
 import { relativeTime } from "../project/time";
 import { Link, proposalPath, revisionPath } from "../router";
 import { AuthorName } from "../ui/AuthorName";
-import { useAction } from "../ui/Modal";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
+import { Note, Panel, PanelTitle } from "../project/Panel";
+import { ErrorText, Field, useAction } from "../ui/Modal";
+import { StatusBadge } from "./StatusBadge";
 import { CHANGE_MARK, STATUS_LABEL, conflictText } from "./format";
 import { TextDiff } from "./TextDiff";
 
@@ -43,14 +50,17 @@ export function ReviewPanel({ projectId, proposal: p, path, texts, canModify, on
   const titleOk = title.trim() !== "" && title.trim().length <= 200;
 
   return (
-    <div className="inspector-body history review-panel">
-      <div className="review-title">
-        <h2>
-          <span className="muted">#{p.number}</span> {p.title}
-        </h2>
-        <span className={`badge proposal-status ${p.status}`}>{STATUS_LABEL[p.status]}</span>
-      </div>
-      <div className="muted rev-meta">
+    <Panel
+      header={
+        <>
+          <PanelTitle className="text-base leading-snug whitespace-normal">
+            <span className="text-muted-foreground">#{p.number}</span> {p.title}
+          </PanelTitle>
+          <StatusBadge status={p.status} className="flex-none" />
+        </>
+      }
+    >
+      <div className="text-xs text-muted-foreground">
         <AuthorName person={p.author?.name} agent={p.agent} /> · {relativeTime(p.created_at)} ·{" "}
         {p.base_revision === null ? (
           "based on the empty project"
@@ -63,7 +73,7 @@ export function ReviewPanel({ projectId, proposal: p, path, texts, canModify, on
 
       {editing ? (
         <form
-          className="review-edit"
+          className="flex flex-col gap-2"
           onSubmit={(e) => {
             e.preventDefault();
             if (!titleOk) return;
@@ -73,41 +83,42 @@ export function ReviewPanel({ projectId, proposal: p, path, texts, canModify, on
             });
           }}
         >
-          <label>
-            Title
-            <input type="text" autoFocus maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} />
-          </label>
-          <label>
-            Description
-            <textarea rows={6} maxLength={20000} value={description} onChange={(e) => setDescription(e.target.value)} />
-          </label>
-          {error && (
-            <div className="error" role="alert">
-              {error}
-            </div>
-          )}
-          <div className="review-edit-actions">
-            <button type="submit" className="small primary" disabled={busy || !titleOk}>
+          <Field label="Title">
+            <Input type="text" autoFocus maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} />
+          </Field>
+          <Field label="Description">
+            <Textarea rows={6} maxLength={20000} value={description} onChange={(e) => setDescription(e.target.value)} />
+          </Field>
+          {error && <ErrorText>{error}</ErrorText>}
+          <div className="flex gap-1.5">
+            <Button type="submit" size="sm" disabled={busy || !titleOk}>
               Save
-            </button>
-            <button type="button" className="small" onClick={() => setEditing(false)}>
+            </Button>
+            <Button type="button" variant="outline" size="sm" onClick={() => setEditing(false)}>
               Cancel
-            </button>
+            </Button>
           </div>
         </form>
       ) : (
         <>
-          {p.description.trim() !== "" && <div className="review-description">{p.description}</div>}
+          {p.description.trim() !== "" && <div className="text-sm break-words whitespace-pre-wrap">{p.description}</div>}
           {canModify && (
-            <button className="link muted" onClick={startEdit}>
+            <Button variant="link" size="xs" className="h-auto self-start p-0 text-muted-foreground" onClick={startEdit}>
               Edit title and description
-            </button>
+            </Button>
           )}
         </>
       )}
 
       {p.closed && (
-        <div className={`review-closed ${p.status}`} role="status">
+        <div
+          className={cn(
+            "rounded-md border border-l-4 border-border px-2.5 py-2 text-sm",
+            p.status === "applied" && "border-l-purple-600",
+            p.status === "rejected" && "border-l-red-600",
+          )}
+          role="status"
+        >
           <strong>
             {STATUS_LABEL[p.status]} {relativeTime(p.closed.at)}
           </strong>
@@ -123,38 +134,36 @@ export function ReviewPanel({ projectId, proposal: p, path, texts, canModify, on
             </div>
           )}
           {p.status === "applied" && p.applied_revision === null && <div>Applied to the draft.</div>}
-          {p.closed.reason && <div className="review-reason">{p.closed.reason}</div>}
+          {p.closed.reason && <div className="mt-1 break-words whitespace-pre-wrap italic">{p.closed.reason}</div>}
         </div>
       )}
 
       {p.conflicts.length > 0 && (
-        <div className="conflicts" role="alert">
+        <div className="flex flex-col gap-1 rounded-md border border-l-4 border-amber-700 bg-amber-500/10 px-2.5 py-2 text-sm dark:border-amber-400" role="alert">
           <strong>Conflicts with the draft</strong>
-          <ul className="plain">
+          <ul className="m-0 list-none p-0">
             {p.conflicts.map((c) => (
               <li key={c.path}>
-                <Link to={proposalPath(projectId, p.number, c.path)} className="mono" onClick={onLeave}>
+                <Link to={proposalPath(projectId, p.number, c.path)} className="font-mono text-xs" onClick={onLeave}>
                   {c.path}
                 </Link>{" "}
-                <span className="muted">{conflictText(c.reason)}</span>
+                <span className="text-muted-foreground">{conflictText(c.reason)}</span>
               </li>
             ))}
           </ul>
-          <div className="muted">Applying needs an overwrite of these files.</div>
+          <div className="text-muted-foreground">Applying needs an overwrite of these files.</div>
         </div>
       )}
 
       {path !== null && (
         <>
-          <div className="segmented-tabs review-tabs" role="tablist">
-            <button role="tab" aria-selected={view === "schema"} className={view === "schema" ? "active" : ""} onClick={() => setView("schema")}>
-              Schema changes
-            </button>
-            <button role="tab" aria-selected={view === "text"} className={view === "text" ? "active" : ""} onClick={() => setView("text")}>
-              Text diff
-            </button>
-          </div>
-          <div className="diff-path ellipsis" title={path}>
+          <Tabs value={view} onValueChange={(v) => setView(v as View)} className="mt-2">
+            <TabsList>
+              <TabsTrigger value="schema">Schema changes</TabsTrigger>
+              <TabsTrigger value="text">Text diff</TabsTrigger>
+            </TabsList>
+          </Tabs>
+          <div className="truncate text-xs font-semibold" title={path}>
             {CHANGE_MARK[p.files.find((f) => f.path === path)?.change ?? "modified"]} {path}
           </div>
           {view === "schema" ? (
@@ -162,11 +171,11 @@ export function ReviewPanel({ projectId, proposal: p, path, texts, canModify, on
           ) : texts ? (
             <TextDiff oldText={texts.base} newText={texts.next} />
           ) : (
-            <div className="list-note">Loading…</div>
+            <Note>Loading…</Note>
           )}
         </>
       )}
-    </div>
+    </Panel>
   );
 }
 
@@ -183,7 +192,7 @@ function SchemaChanges({ projectId, number, stamp, path }: { projectId: string; 
       cancelled = true;
     };
   }, [projectId, number, stamp]);
-  if (!state) return <div className="list-note">Loading…</div>;
-  if ("error" in state) return <div className="error list-note">{state.error}</div>;
+  if (!state) return <Note>Loading…</Note>;
+  if ("error" in state) return <Note error>{state.error}</Note>;
   return <DiffView files={state.files.filter((f) => f.path === path)} />;
 }

@@ -1,4 +1,9 @@
 import { useEffect, useState } from "react";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Monitor, Moon, Sun } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 export type ThemePref = "light" | "dark" | "system";
 const KEY = "schematic.theme";
@@ -36,12 +41,49 @@ export function useTheme(): { pref: ThemePref; setPref: (p: ThemePref) => void; 
 
 export function ThemeToggle({ pref, onChange }: { pref: ThemePref; onChange: (p: ThemePref) => void }) {
   return (
-    <div className="segmented" role="group" aria-label="Theme">
+    <ToggleGroup
+      type="single"
+      variant="outline"
+      size="sm"
+      value={pref}
+      onValueChange={(v) => v && onChange(v as ThemePref)}
+      aria-label="Theme"
+    >
       {PREFS.map((p) => (
-        <button key={p} className={p === pref ? "on" : ""} onClick={() => onChange(p)} aria-pressed={p === pref}>
+        <ToggleGroupItem key={p} value={p} aria-label={p[0]!.toUpperCase() + p.slice(1)} className="px-2.5 text-xs">
           {p[0]!.toUpperCase() + p.slice(1)}
-        </button>
+        </ToggleGroupItem>
       ))}
-    </div>
+    </ToggleGroup>
+  );
+}
+
+const ICONS = { light: Sun, dark: Moon, system: Monitor } as const;
+
+/** A compact theme picker: an icon button with a light / dark / system radio menu. */
+export function ThemeMenu({ pref, onChange }: { pref: ThemePref; onChange: (p: ThemePref) => void }) {
+  const Icon = ICONS[pref];
+  return (
+    <DropdownMenu>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="icon-sm" aria-label="Theme">
+              <Icon />
+            </Button>
+          </DropdownMenuTrigger>
+        </TooltipTrigger>
+        <TooltipContent>Theme</TooltipContent>
+      </Tooltip>
+      <DropdownMenuContent align="end">
+        <DropdownMenuRadioGroup value={pref} onValueChange={(v) => onChange(v as ThemePref)}>
+          {PREFS.map((p) => (
+            <DropdownMenuRadioItem key={p} value={p}>
+              {p[0]!.toUpperCase() + p.slice(1)}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

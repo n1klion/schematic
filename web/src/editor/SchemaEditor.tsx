@@ -18,6 +18,7 @@ import { QuickPick } from "./QuickPick";
 import { schmLanguage } from "./schm";
 import { editorTheme } from "./theme";
 import type { EditorHandle } from "./types";
+import { Button } from "@/components/ui/button";
 
 export interface SchemaEditorProps {
   initialText: string;
@@ -505,27 +506,27 @@ export default function SchemaEditor(props: SchemaEditorProps) {
   };
 
   return (
-    <div className="editor-pane">
-      <div className="editor-toolbar">
+    <div className="relative flex min-w-0 flex-1 flex-col bg-background">
+      <div className="flex flex-none items-center gap-2 border-b bg-card px-2 py-1">
         {props.readOnly ? (
-          <span className="muted">Read only</span>
+          <span className="text-muted-foreground">Read only</span>
         ) : (
           <>
-            <button title="Format the document (⌘⇧F)" onClick={() => props.onFormat()}>
+            <Button variant="outline" size="xs" title="Format the document (⌘⇧F)" onClick={() => props.onFormat()}>
               Format
-            </button>
-            <button title="Replace the document with the content of a file" onClick={() => fileInput.current?.click()}>
+            </Button>
+            <Button variant="outline" size="xs" title="Replace the document with the content of a file" onClick={() => fileInput.current?.click()}>
               Import .schm…
-            </button>
+            </Button>
             <input ref={fileInput} type="file" accept=".schm,text/plain" hidden onChange={(e) => (void importFile(e.target.files?.[0]), (e.target.value = ""))} />
           </>
         )}
-        <span className="grow" />
-        <button title={`Go to table (${isMac ? "⌘" : "Ctrl+"}P)`} onClick={() => setQuick(true)}>
+        <span className="flex-1" />
+        <Button variant="outline" size="xs" title={`Go to table (${isMac ? "⌘" : "Ctrl+"}P)`} onClick={() => setQuick(true)}>
           Go to table…
-        </button>
+        </Button>
       </div>
-      <div ref={host} className="editor-host" />
+      <div ref={host} className="min-h-0 flex-1 [&_.cm-editor]:h-full" />
       {quick && (
         <QuickPick
           schema={schema}
@@ -545,7 +546,7 @@ export default function SchemaEditor(props: SchemaEditorProps) {
         />
       )}
       {toast && (
-        <div className="editor-toast" role="status">
+        <div className="absolute bottom-3.5 left-1/2 z-[5] -translate-x-1/2 rounded-md border bg-card px-3 py-1.5 shadow-lg" role="status">
           {toast}
         </div>
       )}

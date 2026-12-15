@@ -2,7 +2,9 @@ import { useState } from "react";
 import type { DiffFile } from "../api/projects";
 import { TextDiff } from "../proposals/TextDiff";
 import type { CompareTarget } from "../router";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DiffView } from "./DiffView";
+import { Note, Panel, PanelClose, PanelTitle } from "./Panel";
 import { compareHint, compareTitle } from "./compare";
 
 interface Props {
@@ -21,40 +23,41 @@ type View = "schema" | "text";
 export function ComparePanel({ viewing, target, path, texts, diff, onClose }: Props) {
   const [view, setView] = useState<View>("schema");
   return (
-    <div className="inspector-body history review-panel">
-      <div className="history-head">
-        <h2>{compareTitle(target, viewing)}</h2>
-        <button className="icon" title="Hide the changes and show the inspector" aria-label="Hide the changes" onClick={onClose}>
-          ✕
-        </button>
-      </div>
-      <div className="muted">{compareHint(target, viewing)}</div>
-      <div className="segmented-tabs review-tabs" role="tablist">
-        <button role="tab" aria-selected={view === "schema"} className={view === "schema" ? "active" : ""} onClick={() => setView("schema")}>
-          Schema changes
-        </button>
-        <button role="tab" aria-selected={view === "text"} className={view === "text" ? "active" : ""} onClick={() => setView("text")} disabled={path === null}>
-          Text diff
-        </button>
-      </div>
+    <Panel
+      header={
+        <>
+          <PanelTitle>{compareTitle(target, viewing)}</PanelTitle>
+          <PanelClose label="Hide the changes" title="Hide the changes and show the inspector" onClick={onClose} />
+        </>
+      }
+    >
+      <div className="text-sm text-muted-foreground">{compareHint(target, viewing)}</div>
+      <Tabs value={view} onValueChange={(v) => setView(v as View)}>
+        <TabsList>
+          <TabsTrigger value="schema">Schema changes</TabsTrigger>
+          <TabsTrigger value="text" disabled={path === null}>
+            Text diff
+          </TabsTrigger>
+        </TabsList>
+      </Tabs>
       {view === "schema" ? (
         diff.error ? (
-          <div className="error list-note">{diff.error}</div>
+          <Note error>{diff.error}</Note>
         ) : diff.files ? (
           <DiffView files={diff.files} />
         ) : (
-          <div className="list-note">Loading…</div>
+          <Note>Loading…</Note>
         )
       ) : texts ? (
         <>
-          <div className="diff-path ellipsis" title={path ?? ""}>
+          <div className="truncate text-xs font-semibold" title={path ?? ""}>
             {path}
           </div>
           <TextDiff oldText={texts.base} newText={texts.next} />
         </>
       ) : (
-        <div className="list-note">Loading…</div>
+        <Note>Loading…</Note>
       )}
-    </div>
+    </Panel>
   );
 }

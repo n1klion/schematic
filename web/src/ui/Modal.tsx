@@ -1,5 +1,9 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { FormEvent, ReactNode } from "react";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
 
 interface ModalProps {
   title: string;
@@ -13,33 +17,60 @@ interface ModalProps {
   children: ReactNode;
 }
 
+const SIZES = {
+  normal: "sm:max-w-md",
+  wide: "sm:max-w-3xl",
+  full: "h-[calc(100vh-4rem)] sm:max-w-[min(1200px,calc(100vw-4rem))]",
+} as const;
+
 /** A dialog over a backdrop; Escape and a click on the backdrop close it. */
 export function Modal({ title, onClose, onSubmit, size = "normal", persistent, children }: ModalProps) {
-  useEffect(() => {
-    if (persistent) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, persistent]);
-  const props = {
-    className: `modal ${size}`,
-    role: "dialog",
-    "aria-modal": true,
-    "aria-label": title,
-  } as const;
+  const bodyClass = "flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-0.5";
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => !persistent && e.target === e.currentTarget && onClose()}>
-      {onSubmit ? (
-        <form {...props} onSubmit={onSubmit}>
-          <h2>{title}</h2>
-          {children}
-        </form>
-      ) : (
-        <div {...props}>
-          <h2>{title}</h2>
-          {children}
-        </div>
-      )}
+    <Dialog open onOpenChange={(open) => !open && !persistent && onClose()}>
+      <DialogContent
+        showCloseButton={false}
+        aria-describedby={undefined}
+        aria-label={title}
+        className={cn("flex max-h-[calc(100vh-4rem)] flex-col gap-4 overflow-hidden", SIZES[size])}
+        onInteractOutside={(e) => persistent && e.preventDefault()}
+        onEscapeKeyDown={(e) => persistent && e.preventDefault()}
+      >
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+        </DialogHeader>
+        {onSubmit ? (
+          <form className={bodyClass} onSubmit={onSubmit}>
+            {children}
+          </form>
+        ) : (
+          <div className={bodyClass}>{children}</div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** The button row at the bottom of a dialog. */
+export function ModalActions({ children, className }: { children: ReactNode; className?: string }) {
+  return <div className={cn("mt-1 flex justify-end gap-2", className)}>{children}</div>;
+}
+
+/** A labelled form field. */
+export function Field({ label, children, className }: { label: ReactNode; children: ReactNode; className?: string }) {
+  return (
+    <label className={cn("flex flex-col gap-1.5 text-sm font-medium", className)}>
+      {label}
+      {children}
+    </label>
+  );
+}
+
+/** An inline error line. */
+export function ErrorText({ children }: { children: ReactNode }) {
+  return (
+    <div className="text-sm text-destructive" role="alert">
+      {children}
     </div>
   );
 }
@@ -86,20 +117,16 @@ export function ConfirmModal({ title, message, confirmLabel, onConfirm, onClose 
         });
       }}
     >
-      <p className="modal-text">{message}</p>
-      {error && (
-        <div className="error" role="alert">
-          {error}
-        </div>
-      )}
-      <div className="modal-actions">
-        <button type="button" onClick={onClose}>
+      <p className="text-sm text-muted-foreground">{message}</p>
+      {error && <ErrorText>{error}</ErrorText>}
+      <ModalActions>
+        <Button type="button" variant="outline" onClick={onClose}>
           Cancel
-        </button>
-        <button type="submit" className="primary danger" disabled={busy} autoFocus>
+        </Button>
+        <Button type="submit" variant="destructive" disabled={busy} autoFocus>
           {confirmLabel}
-        </button>
-      </div>
+        </Button>
+      </ModalActions>
     </Modal>
   );
 }
@@ -135,24 +162,19 @@ export function TextPromptModal({ title, label, initial = "", confirmLabel, vali
         });
       }}
     >
-      <label>
-        {label}
-        <input type="text" autoFocus value={value} onChange={(e) => setValue(e.target.value)} onFocus={(e) => e.target.select()} />
-      </label>
-      {(problem ?? hint) && <div className={problem ? "error" : "muted"}>{problem ?? hint}</div>}
-      {error && (
-        <div className="error" role="alert">
-          {error}
-        </div>
-      )}
-      <div className="modal-actions">
-        <button type="button" onClick={onClose}>
+      <Field label={label}>
+        <Input type="text" autoFocus value={value} onChange={(e) => setValue(e.target.value)} onFocus={(e) => e.target.select()} />
+      </Field>
+      {(problem ?? hint) && <div className={cn("text-sm", problem ? "text-destructive" : "text-muted-foreground")}>{problem ?? hint}</div>}
+      {error && <ErrorText>{error}</ErrorText>}
+      <ModalActions>
+        <Button type="button" variant="outline" onClick={onClose}>
           Cancel
-        </button>
-        <button type="submit" className="primary" disabled={busy || invalid}>
+        </Button>
+        <Button type="submit" disabled={busy || invalid}>
           {confirmLabel}
-        </button>
-      </div>
+        </Button>
+      </ModalActions>
     </Modal>
   );
 }

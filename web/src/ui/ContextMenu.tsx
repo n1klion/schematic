@@ -50,11 +50,12 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
   }, [onClose]);
 
   return (
-    <div ref={ref} className="context-menu" role="menu" style={pos} onContextMenu={(e) => e.preventDefault()}>
+    <div ref={ref} role="menu" className="fixed z-50 flex min-w-[180px] flex-col rounded-md border bg-popover p-1 text-popover-foreground shadow-md" style={pos} onContextMenu={(e) => e.preventDefault()}>
       {items.map((it) => (
         <button
           key={it.label}
           role="menuitem"
+          className="relative flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm whitespace-nowrap outline-hidden select-none hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground"
           onClick={() => {
             onClose();
             it.onClick();

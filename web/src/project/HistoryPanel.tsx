@@ -5,6 +5,9 @@ import { RevisionDiff } from "./DiffView";
 import { formatSummary } from "./revisions";
 import { relativeTime } from "./time";
 import { AuthorName } from "../ui/AuthorName";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import { Note, Panel, PanelClose, PanelTitle } from "./Panel";
 
 const PAGE = 30;
 
@@ -56,42 +59,43 @@ export function HistoryPanel({ projectId, refreshKey, active, compare, onClose }
     });
 
   return (
-    <div className="inspector-body history">
-      <div className="history-head">
-        <h2>History</h2>
-        <button className="icon" title="Close history" aria-label="Close history" onClick={onClose}>
-          ✕
-        </button>
-      </div>
+    <Panel
+      header={
+        <>
+          <PanelTitle>History</PanelTitle>
+          <PanelClose label="Close history" onClick={onClose} />
+        </>
+      }
+    >
       {error && (
-        <div className="error list-note" role="alert">
+        <Note error role="alert">
           {error}
-        </div>
+        </Note>
       )}
-      {items?.length === 0 && <div className="list-note">Nothing published yet.</div>}
-      <ul className="plain revisions">
+      {items?.length === 0 && <Note>Nothing published yet.</Note>}
+      <ul className="m-0 flex list-none flex-col gap-2 p-0">
         {items?.map((r) => (
-          <li key={r.number} className={r.number === active ? "active" : ""}>
-            <Link to={revisionPath(projectId, r.number, null, compare)} className="rev-link" title="Open this revision">
-              <span className="rev-top">
+          <li key={r.number} className={cn("rounded-md border border-border p-2", r.number === active && "bg-selected")}>
+            <Link to={revisionPath(projectId, r.number, null, compare)} className="flex flex-col gap-0.5 text-inherit no-underline" title="Open this revision">
+              <span className="flex items-baseline justify-between gap-2">
                 <strong>#{r.number}</strong>
-                <span className="rev-summary">{formatSummary(r.summary)}</span>
+                <span className="font-mono text-xs text-muted-foreground">{formatSummary(r.summary)}</span>
               </span>
-              <span className="rev-message">{r.message}</span>
-              <span className="muted rev-meta">
+              <span className="text-sm [overflow-wrap:anywhere]">{r.message}</span>
+              <span className="text-xs text-muted-foreground">
                 <AuthorName person={r.created_by?.name} agent={r.agent} /> · {relativeTime(r.created_at)}
               </span>
             </Link>
             {r.proposal && (
-              <Link to={proposalPath(projectId, r.proposal.number)} className="rev-proposal muted" title={r.proposal.title}>
+              <Link to={proposalPath(projectId, r.proposal.number)} className="block text-xs text-muted-foreground" title={r.proposal.title}>
                 from proposal #{r.proposal.number}
               </Link>
             )}
-            <button className="link muted" aria-expanded={expanded.has(r.number)} onClick={() => toggle(r.number)}>
+            <Button variant="link" size="xs" className="h-auto p-0 text-muted-foreground" aria-expanded={expanded.has(r.number)} onClick={() => toggle(r.number)}>
               {expanded.has(r.number) ? "Hide changes" : "Changes"}
-            </button>
+            </Button>
             {r.number > 1 && (
-              <Link to={revisionPath(projectId, r.number, null, { kind: "previous" })} className="link muted" title="Open it with its changes highlighted on the canvas">
+              <Link to={revisionPath(projectId, r.number, null, { kind: "previous" })} className="ml-2 text-xs text-muted-foreground hover:underline" title="Open it with its changes highlighted on the canvas">
                 {" "}
                 Show on canvas
               </Link>
@@ -100,12 +104,12 @@ export function HistoryPanel({ projectId, refreshKey, active, compare, onClose }
           </li>
         ))}
       </ul>
-      {items === null && loading && <div className="list-note">Loading…</div>}
+      {items === null && loading && <Note>Loading…</Note>}
       {more && (
-        <button className="small load-more" disabled={loading} onClick={() => void load(items?.[items.length - 1]?.number)}>
+        <Button variant="outline" size="sm" className="mx-auto" disabled={loading} onClick={() => void load(items?.[items.length - 1]?.number)}>
           {loading ? "Loading…" : "Load more"}
-        </button>
+        </Button>
       )}
-    </div>
+    </Panel>
   );
 }

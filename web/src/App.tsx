@@ -2,6 +2,7 @@ import { useLayoutEffect } from "react";
 import { useRealtimeConnection } from "./realtime/hooks";
 import { useRoute } from "./router";
 import { useAuth } from "./ui/AuthMenu";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { useTheme } from "./ui/ThemeToggle";
 import type { Env } from "./ui/env";
 import { ExamplesPage } from "./pages/ExamplesPage";
@@ -11,12 +12,22 @@ import { ProjectPage } from "./pages/ProjectPage";
 import { TokensPage } from "./pages/TokensPage";
 
 export function App() {
+  const theme = useTheme();
+  return (
+    <TooltipProvider delayDuration={300}>
+      <Routes theme={theme} />
+    </TooltipProvider>
+  );
+}
+
+function Routes({ theme }: { theme: ReturnType<typeof useTheme> }) {
   const route = useRoute();
   const auth = useAuth();
-  const theme = useTheme();
   useRealtimeConnection(auth.user !== null);
   useLayoutEffect(() => {
-    document.documentElement.dataset.theme = theme.effective;
+    const root = document.documentElement;
+    root.dataset.theme = theme.effective;
+    root.classList.toggle("dark", theme.effective === "dark");
   }, [theme.effective]);
   const env: Env = { auth, theme };
   switch (route.name) {

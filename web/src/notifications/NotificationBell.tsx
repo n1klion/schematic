@@ -1,4 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Bell } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { cn } from "@/lib/utils";
 import { type Notification, getUnreadCount, listNotifications, markRead } from "../api/notifications";
 import { relativeTime } from "../project/time";
 import { useRealtime, useRealtimeConnected } from "../realtime/hooks";
@@ -15,7 +21,6 @@ export function NotificationBell() {
   const [more, setMore] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const root = useRef<HTMLDivElement>(null);
   const loading = useRef(false);
   const connected = useRealtimeConnected();
 
@@ -54,18 +59,6 @@ export function NotificationBell() {
     if (open) void load();
   }, [open, load]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => e.target instanceof Node && !root.current?.contains(e.target) && setOpen(false);
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    document.addEventListener("mousedown", onDown);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
-
   const readLocally = (ids: Set<string> | null) => {
     const now = new Date().toISOString();
     setItems((cur) => cur && cur.map((n) => (n.read_at === null && (ids === null || ids.has(n.id)) ? { ...n, read_at: now } : n)));
@@ -91,63 +84,77 @@ export function NotificationBell() {
 
   const badge = badgeText(count);
   return (
-    <div className="bell" ref={root}>
-      <button
-        className="bell-button"
-        aria-label={count > 0 ? `Notifications, ${count} unread` : "Notifications"}
-        aria-expanded={open}
-        title="Notifications"
-        onClick={() => setOpen((o) => !o)}
-      >
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
-          <path d="M8 2a4 4 0 0 0-4 4v2.5L2.5 11h11L12 8.5V6a4 4 0 0 0-4-4Z" strokeLinejoin="round" />
-          <path d="M6.5 13a1.5 1.5 0 0 0 3 0" strokeLinecap="round" />
-        </svg>
-        {badge && <span className="bell-badge">{badge}</span>}
-      </button>
-      {open && (
-        <div className="bell-panel" role="dialog" aria-label="Notifications">
-          <div className="bell-head">
-            <strong>Notifications</strong>
-            <span className="grow" />
-            <button className="link" disabled={count === 0} onClick={() => void readAll()}>
-              Mark all as read
-            </button>
-          </div>
-          <div
-            className="bell-list"
-            onScroll={(e) => {
-              const el = e.currentTarget;
-              if (more && !busy && items && items.length > 0 && el.scrollHeight - el.scrollTop - el.clientHeight < 80) {
-                void load(items[items.length - 1]!.id);
-              }
-            }}
-          >
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="relative"
+          aria-label={count > 0 ? `Notifications, ${count} unread` : "Notifications"}
+          title="Notifications"
+        >
+          <Bell />
+          {badge && (
+            <Badge className="absolute -top-1 -right-1 h-4 min-w-4 justify-center px-1 text-[10px] leading-none">{badge}</Badge>
+          )}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-96 gap-0 p-0" aria-label="Notifications">
+        <div className="flex items-center justify-between border-b border-border px-3 py-2">
+          <strong className="text-sm">Notifications</strong>
+          <Button variant="link" size="sm" disabled={count === 0} onClick={() => void readAll()}>
+            Mark all as read
+          </Button>
+        </div>
+        <ScrollArea
+          className="h-96"
+          onScrollCapture={(e) => {
+            const el = e.target as HTMLElement;
+            if (more && !busy && items && items.length > 0 && el.scrollHeight - el.scrollTop - el.clientHeight < 80) {
+              void load(items[items.length - 1]!.id);
+            }
+          }}
+        >
+          <div className="flex flex-col">
             {items?.map((n) => (
-              <Link key={n.id} to={notificationPath(n)} className={`bell-item${n.read_at === null ? " unread" : ""}`} onClick={() => openItem(n)}>
-                <span className="bell-dot" aria-label={n.read_at === null ? "Unread" : undefined} />
-                <span className="bell-body">
-                  <span className="bell-line">
-                    <strong>{actorName(n)}</strong>{n.agent && <span className="badge agent">agent</span>} {notificationVerb(n)}
+              <Link
+                key={n.id}
+                to={notificationPath(n)}
+                className={cn("flex items-start gap-2 border-b border-border px-3 py-2 text-sm last:border-b-0 hover:bg-accent", n.read_at === null && "bg-selected")}
+                onClick={() => openItem(n)}
+              >
+                <span
+                  className={cn("mt-1.5 size-2 shrink-0 rounded-full", n.read_at === null ? "bg-primary" : "bg-transparent")}
+                  aria-label={n.read_at === null ? "Unread" : undefined}
+                />
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span>
+                    <strong>{actorName(n)}</strong>
+                    {n.agent && (
+                      <Badge variant="secondary" className="mx-1 px-1.5 py-0 text-[10px] uppercase">
+                        agent
+                      </Badge>
+                    )}{" "}
+                    {notificationVerb(n)}
                   </span>
-                  {notificationDetail(n) && <span className="bell-excerpt">{notificationDetail(n)}</span>}
-                  <span className="bell-meta muted">
+                  {notificationDetail(n) && <span className="line-clamp-2 text-muted-foreground">{notificationDetail(n)}</span>}
+                  <span className="text-xs text-muted-foreground">
                     {n.project.name} · {relativeTime(n.created_at)}
                   </span>
                 </span>
               </Link>
             ))}
-            {items?.length === 0 && <div className="list-note">No notifications yet.</div>}
-            {items === null && !error && <div className="list-note">Loading…</div>}
-            {busy && items !== null && items.length > 0 && <div className="list-note">Loading…</div>}
+            {items?.length === 0 && <div className="p-4 text-center text-sm text-muted-foreground">No notifications yet.</div>}
+            {items === null && !error && <div className="p-4 text-center text-sm text-muted-foreground">Loading…</div>}
+            {busy && items !== null && items.length > 0 && <div className="p-4 text-center text-sm text-muted-foreground">Loading…</div>}
             {error && (
-              <div className="list-note error" role="alert">
+              <div className="p-4 text-center text-sm text-destructive" role="alert">
                 {error}
               </div>
             )}
           </div>
-        </div>
-      )}
-    </div>
+        </ScrollArea>
+      </PopoverContent>
+    </Popover>
   );
 }

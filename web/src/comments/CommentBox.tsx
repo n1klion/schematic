@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 
 /** The server's limit for a comment body (characters). */
 export const MAX_BODY = 10000;
@@ -38,8 +40,8 @@ export function CommentBox({ initial = "", placeholder, submitLabel, autoFocus, 
   };
 
   return (
-    <div className="comment-box">
-      <textarea
+    <div className="flex flex-col gap-1.5">
+      <Textarea
         value={value}
         rows={3}
         autoFocus={autoFocus}
@@ -57,23 +59,26 @@ export function CommentBox({ initial = "", placeholder, submitLabel, autoFocus, 
           }
         }}
       />
-      {body.length > MAX_BODY && <div className="error">Too long: {body.length} of {MAX_BODY} characters.</div>}
+      {body.length > MAX_BODY && (
+        <div className="text-sm text-destructive">
+          Too long: {body.length} of {MAX_BODY} characters.
+        </div>
+      )}
       {error && (
-        <div className="error" role="alert">
+        <div className="text-sm text-destructive" role="alert">
           {error}
         </div>
       )}
-      <div className="comment-box-actions">
-        <span className="muted">{MAC ? "⌘" : "Ctrl+"}Enter to send</span>
-        <span className="grow" />
+      <div className="flex items-center gap-1.5">
+        <span className="flex-1 text-xs text-muted-foreground">{MAC ? "⌘" : "Ctrl+"}Enter to send</span>
         {onCancel && (
-          <button className="small" type="button" onClick={onCancel} disabled={busy}>
+          <Button variant="outline" size="sm" type="button" onClick={onCancel} disabled={busy}>
             Cancel
-          </button>
+          </Button>
         )}
-        <button className="small primary" type="button" onClick={() => void submit()} disabled={!valid || busy}>
+        <Button size="sm" type="button" onClick={() => void submit()} disabled={!valid || busy}>
           {submitLabel}
-        </button>
+        </Button>
       </div>
     </div>
   );

@@ -1,5 +1,11 @@
 import { useEffect, useState } from "react";
 import { type Thread, listThreads } from "../api/comments";
+import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Separator } from "@/components/ui/separator";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { cn } from "@/lib/utils";
+import { Note, Panel, PanelClose, PanelTitle } from "../project/Panel";
 import { relativeTime } from "../project/time";
 import {
   type ListFilter,
@@ -54,55 +60,63 @@ export function CommentsList({ projectId, refreshKey, currentFileId, onOpen, onC
   const orphans = threads?.filter((t) => t.anchor_status !== "ok").length ?? 0;
 
   return (
-    <div className="inspector-body comments-panel">
-      <div className="panel-head">
-        <h2>Comments</h2>
-        <span className="grow" />
-        <button className="icon" title="Close comments" aria-label="Close comments" onClick={onClose}>
-          ✕
-        </button>
-      </div>
-      <div className="segmented tabs" role="tablist">
-        {TABS.map(({ tab, label }) => (
-          <button key={tab} role="tab" aria-selected={filter.tab === tab} className={filter.tab === tab ? "active" : ""} onClick={() => setFilter({ ...filter, tab })}>
-            {label} {threads && <span className="muted">{count(tab)}</span>}
-          </button>
-        ))}
-      </div>
-      <label className="check">
-        <input type="checkbox" checked={filter.orphanedOnly} onChange={(e) => setFilter({ ...filter, orphanedOnly: e.target.checked })} />
-        Orphaned only {threads && <span className="muted">({orphans})</span>}
+    <Panel
+      header={
+        <>
+          <PanelTitle>Comments</PanelTitle>
+          <PanelClose label="Close comments" onClick={onClose} />
+        </>
+      }
+    >
+      <Tabs value={filter.tab} onValueChange={(v) => setFilter({ ...filter, tab: v as Tab })}>
+        <TabsList>
+          {TABS.map(({ tab, label }) => (
+            <TabsTrigger key={tab} value={tab}>
+              {label} {threads && <span className="text-muted-foreground">{count(tab)}</span>}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
+      <label className="flex items-center gap-2 text-sm">
+        <Checkbox checked={filter.orphanedOnly} onCheckedChange={(c) => setFilter({ ...filter, orphanedOnly: c === true })} />
+        Orphaned only {threads && <span className="text-muted-foreground">({orphans})</span>}
       </label>
       {error && (
-        <div className="error list-note" role="alert">
+        <Note error role="alert">
           {error}
-        </div>
+        </Note>
       )}
-      {threads === null && !error && <div className="list-note">Loading…</div>}
-      {threads && shown.length === 0 && <div className="list-note">{threads.length === 0 ? "No comments yet." : "Nothing matches the filter."}</div>}
+      {threads === null && !error && <Note>Loading…</Note>}
+      {threads && shown.length === 0 && <Note>{threads.length === 0 ? "No comments yet." : "Nothing matches the filter."}</Note>}
       {shown.map((f) => (
-        <section key={f.fileId ?? `path:${f.path}`} className="comment-file">
-          <h3 className="ellipsis" title={f.path}>
+        <section key={f.fileId ?? `path:${f.path}`} className="flex flex-col gap-1">
+          <Separator />
+          <h3 className="truncate text-sm font-semibold" title={f.path}>
             {f.path}
-            {f.fileId === null && <span className="muted"> (deleted)</span>}
-            {f.fileId !== null && f.fileId === currentFileId && <span className="muted"> (open)</span>}
+            {f.fileId === null && <span className="font-normal text-muted-foreground"> (deleted)</span>}
+            {f.fileId !== null && f.fileId === currentFileId && <span className="font-normal text-muted-foreground"> (open)</span>}
           </h3>
           {f.anchors.map((a) => (
-            <div key={anchorLabel(a.anchor)} className="comment-anchor">
-              <div className="anchor-line">
-                <span className="mono ellipsis" title={anchorLabel(a.anchor)}>
+            <div key={anchorLabel(a.anchor)} className="flex flex-col">
+              <div className="flex min-w-0 items-center gap-1.5 font-semibold">
+                <span className="truncate font-mono text-xs" title={anchorLabel(a.anchor)}>
                   {anchorLabel(a.anchor)}
                 </span>
-                {orphanBadge(a.status) && <span className="badge orphan" title={orphanReason(a.status, a.anchor.column) ?? undefined}>
+                {orphanBadge(a.status) && (
+                  <Badge className="border-transparent bg-comment px-1.5 text-white" title={orphanReason(a.status, a.anchor.column) ?? undefined}>
                     {orphanBadge(a.status)}
-                  </span>}
+                  </Badge>
+                )}
               </div>
-              <ul className="plain">
+              <ul className="m-0 list-none p-0">
                 {a.threads.map((t) => (
                   <li key={t.id}>
-                    <button className={`thread-item${t.resolved_at ? " resolved" : ""}`} onClick={() => onOpen(t)}>
-                      <span className="excerpt">{excerpt(t) || "(deleted)"}</span>
-                      <span className="muted thread-meta">
+                    <button
+                      className="flex w-full cursor-pointer flex-col gap-0.5 border-0 border-b border-border bg-transparent px-1 py-1.5 text-left hover:bg-accent"
+                      onClick={() => onOpen(t)}
+                    >
+                      <span className={cn("text-sm", t.resolved_at && "text-muted-foreground")}>{excerpt(t) || "(deleted)"}</span>
+                      <span className="text-xs text-muted-foreground">
                         {t.resolved_at && "resolved · "}
                         {replyCount(t)} {replyCount(t) === 1 ? "reply" : "replies"} · {relativeTime(t.last_activity_at)}
                       </span>
@@ -114,6 +128,6 @@ export function CommentsList({ projectId, refreshKey, currentFileId, onOpen, onC
           ))}
         </section>
       ))}
-    </div>
+    </Panel>
   );
 }

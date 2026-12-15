@@ -1,8 +1,15 @@
+import type { FormEvent } from "react";
 import { useCallback, useEffect, useState } from "react";
 import * as auth from "../api/auth";
 import { ApiError } from "../api/client";
 import { NotificationBell } from "../notifications/NotificationBell";
 import { Link } from "../router";
+import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ChevronDown } from "lucide-react";
+import { ErrorText, Field, Modal, ModalActions } from "./Modal";
 
 /** The signed-in user (null when anonymous or when the server is unreachable), with sign-in/out actions. */
 export function useAuth() {
@@ -41,21 +48,32 @@ export function AuthMenu({ user, onUser, onSignOut }: { user: auth.User | null; 
   const [open, setOpen] = useState(false);
   if (user) {
     return (
-      <div className="auth-menu">
+      <div className="flex items-center gap-2">
         <NotificationBell />
-        <span className="user-name" title={user.email}>
-          {user.name}
-        </span>
-        <Link to="/settings/tokens" className="menu-link">
-          API tokens
-        </Link>
-        <button onClick={onSignOut}>Sign out</button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="sm" title={user.email}>
+              {user.name}
+              <ChevronDown />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuLabel className="font-normal text-muted-foreground">{user.email}</DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem asChild>
+              <Link to="/settings/tokens">API tokens</Link>
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={onSignOut}>Sign out</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
     );
   }
   return (
-    <div className="auth-menu">
-      <button onClick={() => setOpen(true)}>Sign in</button>
+    <div className="flex items-center gap-2">
+      <Button size="sm" onClick={() => setOpen(true)}>
+        Sign in
+      </Button>
       {open && (
         <AuthModal
           onClose={() => setOpen(false)}
@@ -79,13 +97,7 @@ export function AuthModal({ onClose, onUser }: { onClose: () => void; onUser: (u
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
-  const submit = async (e: React.SubmitEvent<HTMLFormElement>) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setBusy(true);
     setError(null);
@@ -98,52 +110,41 @@ export function AuthModal({ onClose, onUser }: { onClose: () => void; onUser: (u
   };
 
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <form className="modal" role="dialog" aria-modal="true" aria-label="Sign in" onSubmit={submit}>
-        <div className="segmented tabs" role="tablist">
-          <button type="button" role="tab" aria-selected={mode === "login"} className={mode === "login" ? "on" : ""} onClick={() => setMode("login")}>
-            Sign in
-          </button>
-          <button type="button" role="tab" aria-selected={mode === "signup"} className={mode === "signup" ? "on" : ""} onClick={() => setMode("signup")}>
-            Create account
-          </button>
-        </div>
-        <label>
-          Email
-          <input type="email" autoComplete="email" autoFocus required value={email} onChange={(e) => setEmail(e.target.value)} />
-        </label>
-        {mode === "signup" && (
-          <label>
-            Name
-            <input type="text" autoComplete="name" required maxLength={100} value={name} onChange={(e) => setName(e.target.value)} />
-          </label>
-        )}
-        <label>
-          Password
-          <input
-            type="password"
-            autoComplete={mode === "login" ? "current-password" : "new-password"}
-            required
-            minLength={mode === "signup" ? 8 : undefined}
-            maxLength={256}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
-        </label>
-        {error && (
-          <div className="error" role="alert">
-            {error}
-          </div>
-        )}
-        <div className="modal-actions">
-          <button type="button" onClick={onClose}>
-            Cancel
-          </button>
-          <button type="submit" className="primary" disabled={busy}>
-            {mode === "login" ? "Sign in" : "Create account"}
-          </button>
-        </div>
-      </form>
-    </div>
+    <Modal title="Sign in" onClose={onClose} onSubmit={submit}>
+      <Tabs value={mode} onValueChange={(v) => setMode(v as Mode)}>
+        <TabsList className="w-full">
+          <TabsTrigger value="login">Sign in</TabsTrigger>
+          <TabsTrigger value="signup">Create account</TabsTrigger>
+        </TabsList>
+      </Tabs>
+      <Field label="Email">
+        <Input type="email" autoComplete="email" autoFocus required value={email} onChange={(e) => setEmail(e.target.value)} />
+      </Field>
+      {mode === "signup" && (
+        <Field label="Name">
+          <Input type="text" autoComplete="name" required maxLength={100} value={name} onChange={(e) => setName(e.target.value)} />
+        </Field>
+      )}
+      <Field label="Password">
+        <Input
+          type="password"
+          autoComplete={mode === "login" ? "current-password" : "new-password"}
+          required
+          minLength={mode === "signup" ? 8 : undefined}
+          maxLength={256}
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+        />
+      </Field>
+      {error && <ErrorText>{error}</ErrorText>}
+      <ModalActions>
+        <Button type="button" variant="outline" onClick={onClose}>
+          Cancel
+        </Button>
+        <Button type="submit" disabled={busy}>
+          {mode === "login" ? "Sign in" : "Create account"}
+        </Button>
+      </ModalActions>
+    </Modal>
   );
 }

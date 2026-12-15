@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button";
 import { useEffect, useState } from "react";
 import { ApiError } from "../api/client";
 import { type Project, getProject } from "../api/projects";
@@ -79,23 +80,21 @@ export function ProjectPage({ projectId, fileId, revision, proposal = null, env 
   return (
     <PageShell env={env}>
       {state === "missing" ? (
-        <div className="empty">
+        <div className="mt-16 flex flex-col items-center gap-3">
           <p>Project not found or you don't have access.</p>
           {!user && (
-            <button className="primary" onClick={() => setSignIn(true)}>
-              Sign in
-            </button>
+            <Button onClick={() => setSignIn(true)}>Sign in</Button>
           )}
           {signIn && <AuthModal onClose={() => setSignIn(false)} onUser={(u) => { env.auth.setUser(u); setSignIn(false); }} />}
         </div>
       ) : state === "error" ? (
-        <div className="empty">
-          <p className="error" role="alert">
+        <div className="mt-16 flex flex-col items-center gap-3">
+          <p className="text-destructive" role="alert">
             {message}
           </p>
         </div>
       ) : (
-        <p className="muted">Loading…</p>
+        <p className="text-muted-foreground">Loading…</p>
       )}
     </PageShell>
   );

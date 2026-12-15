@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { ApiError } from "../api/client";
 import type { Proposal, ProposalConflict } from "../api/proposals";
-import { Modal, useAction } from "../ui/Modal";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { ErrorText, Field, Modal, ModalActions, useAction } from "../ui/Modal";
 import { conflictText } from "./format";
 
 export type ApplyMode = "draft" | "publish";
@@ -47,18 +49,18 @@ export function ApplyModal({ proposal, mode, onApply, onClose }: ApplyProps) {
         if (!invalid) void submit();
       }}
     >
-      <div className="muted">
+      <div className="text-sm text-muted-foreground">
         {mode === "publish"
           ? "Puts the proposed files into the draft and publishes the whole draft as a new revision."
           : "Puts the proposed files into the draft. Nothing is published."}
       </div>
       {conflicts.length > 0 && (
-        <div className="conflicts" role="alert">
+        <div className="flex flex-col gap-1 rounded-md border border-l-4 border-amber-700 bg-amber-500/10 px-2.5 py-2 text-sm dark:border-amber-400" role="alert">
           <strong>The draft changed these files after the proposal's base revision:</strong>
-          <ul className="plain">
+          <ul className="m-0 list-none p-0">
             {conflicts.map((c) => (
               <li key={c.path}>
-                <span className="mono">{c.path}</span> <span className="muted">({conflictText(c.reason)})</span>
+                <span className="font-mono text-xs">{c.path}</span> <span className="text-muted-foreground">({conflictText(c.reason)})</span>
               </li>
             ))}
           </ul>
@@ -66,9 +68,8 @@ export function ApplyModal({ proposal, mode, onApply, onClose }: ApplyProps) {
         </div>
       )}
       {mode === "publish" && (
-        <label>
-          Message
-          <textarea
+        <Field label="Message">
+          <Textarea
             autoFocus
             rows={3}
             maxLength={500}
@@ -78,21 +79,17 @@ export function ApplyModal({ proposal, mode, onApply, onClose }: ApplyProps) {
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) e.currentTarget.form?.requestSubmit();
             }}
           />
-        </label>
+        </Field>
       )}
-      {error && (
-        <div className="error" role="alert">
-          {error}
-        </div>
-      )}
-      <div className="modal-actions">
-        <button type="button" onClick={onClose}>
+      {error && <ErrorText>{error}</ErrorText>}
+      <ModalActions>
+        <Button type="button" variant="outline" onClick={onClose}>
           Cancel
-        </button>
-        <button type="submit" className={`primary${overwrite ? " danger" : ""}`} disabled={busy || invalid}>
+        </Button>
+        <Button type="submit" variant={overwrite ? "destructive" : "default"} disabled={busy || invalid}>
           {overwrite ? "Overwrite and apply" : mode === "publish" ? "Apply & publish" : "Apply to draft"}
-        </button>
-      </div>
+        </Button>
+      </ModalActions>
     </Modal>
   );
 }
@@ -113,23 +110,18 @@ export function RejectModal({ onReject, onClose }: { onReject: (reason: string) 
         });
       }}
     >
-      <label>
-        Reason (optional)
-        <textarea autoFocus rows={4} maxLength={1000} value={reason} placeholder="Tell the author why" onChange={(e) => setReason(e.target.value)} />
-      </label>
-      {error && (
-        <div className="error" role="alert">
-          {error}
-        </div>
-      )}
-      <div className="modal-actions">
-        <button type="button" onClick={onClose}>
+      <Field label="Reason (optional)">
+        <Textarea autoFocus rows={4} maxLength={1000} value={reason} placeholder="Tell the author why" onChange={(e) => setReason(e.target.value)} />
+      </Field>
+      {error && <ErrorText>{error}</ErrorText>}
+      <ModalActions>
+        <Button type="button" variant="outline" onClick={onClose}>
           Cancel
-        </button>
-        <button type="submit" className="primary danger" disabled={busy}>
+        </Button>
+        <Button type="submit" variant="destructive" disabled={busy}>
           Reject
-        </button>
-      </div>
+        </Button>
+      </ModalActions>
     </Modal>
   );
 }

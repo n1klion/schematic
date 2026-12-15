@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { type Revision, listRevisions } from "../api/projects";
 import { type CompareTarget, compareParam } from "../router";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { effectiveTarget } from "./compare";
 
 interface Props {
@@ -36,26 +38,30 @@ export function CompareControl({ projectId, viewing, target, onChange }: Props) 
   const extra = active?.kind === "revision" && !others.some((r) => r.number === active.number) ? active.number : null;
 
   return (
-    <span className="compare-control">
-      <label>
-        <input
-          type="checkbox"
+    <span className="inline-flex items-center gap-2 text-sm">
+      <label className="inline-flex items-center gap-1.5">
+        <Checkbox
           checked={active !== null}
-          onChange={(e) => onChange(e.target.checked ? (hasPrevious ? { kind: "previous" } : { kind: "draft" }) : null)}
-        />{" "}
+          onCheckedChange={(c) => onChange(c === true ? (hasPrevious ? { kind: "previous" } : { kind: "draft" }) : null)}
+        />
         Compare
       </label>
       {active && (
-        <select aria-label="Compare with" value={value} onChange={(e) => onChange(parseValue(e.target.value))}>
-          {hasPrevious && <option value="prev">Previous revision (r{viewing - 1})</option>}
-          <option value="draft">Draft</option>
-          {extra !== null && <option value={String(extra)}>Revision {extra}</option>}
-          {others.map((r) => (
-            <option key={r.number} value={String(r.number)}>
-              Revision {r.number}
-            </option>
-          ))}
-        </select>
+        <Select value={value} onValueChange={(v) => onChange(parseValue(v))}>
+          <SelectTrigger size="sm" aria-label="Compare with">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {hasPrevious && <SelectItem value="prev">Previous revision (r{viewing - 1})</SelectItem>}
+            <SelectItem value="draft">Draft</SelectItem>
+            {extra !== null && <SelectItem value={String(extra)}>Revision {extra}</SelectItem>}
+            {others.map((r) => (
+              <SelectItem key={r.number} value={String(r.number)}>
+                Revision {r.number}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       )}
     </span>
   );

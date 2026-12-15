@@ -11,10 +11,10 @@ export function DiffLegend({ marks, theme, labels = DEFAULT_LEGEND }: { marks: M
     { key: "removed", n: marks.removed, color: colors.removed },
   ] as const;
   return (
-    <div className="diff-legend" aria-label="Legend of the visual diff">
+    <div className="pointer-events-none absolute bottom-3 left-3 flex gap-3 rounded-lg border bg-card px-2.5 py-1 text-xs" aria-label="Legend of the visual diff">
       {items.map((i) => (
-        <span key={i.key} className="legend-item" title={`${labels[i.key]}: tables`}>
-          <span className="swatch" style={{ background: i.color }} />
+        <span key={i.key} className="inline-flex items-center gap-1.5" title={`${labels[i.key]}: tables`}>
+          <span className="size-2.5 rounded-xs" style={{ background: i.color }} />
           {labels[i.key]} {i.n}
         </span>
       ))}
