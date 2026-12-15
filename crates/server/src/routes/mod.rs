@@ -2,6 +2,7 @@ mod auth;
 mod comments;
 mod files;
 mod health;
+mod llms;
 mod members;
 mod notifications;
 mod openapi;
@@ -45,7 +46,13 @@ async fn not_found() -> ApiError {
     ApiError::not_found("no such API route")
 }
 
+pub use llms::DOC_ROUTES;
 pub use openapi::SPEC as OPENAPI;
+
+/// The documentation routes for LLMs, served at the top level (not under `/api`).
+pub fn llm_docs() -> Router<AppState> {
+    llms::routes()
+}
 
 /// Every `(method, path)` the router serves, in OpenAPI path syntax. Tests check that the OpenAPI document
 /// describes exactly these and that the router really answers on each of them; add new routes here too.

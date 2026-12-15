@@ -5,6 +5,8 @@
 
 ## Docs
 
+- [Everything for agents in one document](docs/llms-full.md): concepts, language reference, REST API, curl workflows, rules of thumb (served at `/llms-full.txt`)
+- [REST API guide](docs/api.md): auth, tokens, files, revisions, proposals, comments, notifications
 - [Writing schemas](docs/writing-schemas.md): practical guide for agents — rules, cheat sheet, per-engine recipes, common mistakes, diagnostics and how to fix them
 - [Language reference](spec/language.md): the complete syntax and semantics
 - [Examples](spec/examples): complete schemas (PostgreSQL shop, MongoDB shop, three databases with cross-database refs)

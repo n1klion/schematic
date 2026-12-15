@@ -5,7 +5,7 @@ mod common;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use common::{get, send, test_app};
-use schematic_server::ROUTES;
+use schematic_server::{DOC_ROUTES, ROUTES};
 use serde_json::Value;
 use sqlx::PgPool;
 
@@ -89,4 +89,49 @@ async fn robots_route_wins_over_a_static_file(db: PgPool) {
     std::fs::write(dir.path().join("robots.txt"), "User-agent: *\nAllow: /\n").unwrap();
     let (_, _, body) = get(&app, "/robots.txt").await;
     assert_eq!(body, "User-agent: *\nDisallow: /\n");
+}
+
+/// The LLM docs are public, have the right content type and noindex, and the SPA fallback does not shadow them.
+#[sqlx::test(migrations = "./migrations")]
+async fn serves_the_llm_docs(db: PgPool) {
+    let (app, _dir) = test_app(db);
+    for (path, content_type) in DOC_ROUTES {
+        let (status, headers, body) = get(&app, path).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert_eq!(headers[header::CONTENT_TYPE], *content_type, "{path}");
+        assert_eq!(headers["x-robots-tag"], "noindex, nofollow", "{path}");
+        assert!(!body.contains("<title>spa</title>"), "{path} is shadowed by the SPA");
+        assert!(body.len() > 500, "{path} is empty");
+    }
+    let (_, _, full) = get(&app, "/llms-full.txt").await;
+    assert!(full.starts_with("# Schematic"));
+    let (_, _, language) = get(&app, "/docs/language.md").await;
+    assert!(language.starts_with("# The Schematic schema language"));
+}
+
+/// Every link of `/llms.txt` is on the same host and resolves.
+#[sqlx::test(migrations = "./migrations")]
+async fn llms_txt_links_resolve(db: PgPool) {
+    let (app, _dir) = test_app(db);
+    let (_, _, index) = get(&app, "/llms.txt").await;
+    let mut links = Vec::new();
+    for line in index.lines().filter(|l| l.starts_with("- [")) {
+        let start = line.find("](").expect("markdown link") + 2;
+        links.push(line[start..start + line[start..].find(')').unwrap()].to_owned());
+    }
+    assert!(links.len() >= 5, "{links:?}");
+    for link in links {
+        assert!(link.starts_with('/'), "{link} must be an absolute path on the same host");
+        let (status, headers, body) = get(&app, &link).await;
+        assert_eq!(status, StatusCode::OK, "{link}");
+        assert!(!body.contains("<title>spa</title>"), "{link} is shadowed by the SPA");
+        assert_eq!(headers["x-robots-tag"], "noindex, nofollow", "{link}");
+    }
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn docs_page_links_the_llm_docs(db: PgPool) {
+    let (app, _dir) = test_app(db);
+    let (_, _, body) = get(&app, "/api/docs").await;
+    assert!(body.contains("/llms.txt") && body.contains("/llms-full.txt"));
 }

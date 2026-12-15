@@ -24,7 +24,7 @@ use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::trace::TraceLayer;
 
 pub use config::Config;
-pub use routes::{OPENAPI, ROUTES};
+pub use routes::{DOC_ROUTES, OPENAPI, ROUTES};
 
 /// Served by the server itself, so crawlers are turned away even when `STATIC_DIR` has no `robots.txt`.
 const ROBOTS_TXT: &str = "User-agent: *\nDisallow: /\n";
@@ -72,6 +72,7 @@ pub fn app(state: AppState) -> Router {
         .nest("/api", routes::api())
         .nest_service("/assets", assets)
         .route("/robots.txt", get(robots))
+        .merge(routes::llm_docs())
         .fallback_service(spa)
         .layer(no_cache)
         .layer(CompressionLayer::new())

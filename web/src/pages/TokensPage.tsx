@@ -82,6 +82,7 @@ function Tokens({ userId }: { userId: string }) {
         Tokens let agents and scripts use the API as you, with only the scopes and projects you pick. Send one as{" "}
         <code>Authorization: Bearer sch_…</code>. Changes made with a token show up with its name.
       </p>
+      <AgentDocsHint />
       {error && (
         <div className="error" role="alert">
           {error}
@@ -163,6 +164,28 @@ function Tokens({ userId }: { userId: string }) {
         />
       )}
     </>
+  );
+}
+
+/** Where an agent reads how to use the API: one self-contained document served by this server. */
+function AgentDocsHint() {
+  const [copied, setCopied] = useState(false);
+  const url = `${location.origin}/llms-full.txt`;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  };
+  return (
+    <p className="muted agent-hint">
+      Give your agent <a href="/llms-full.txt">{url}</a>
+      <button type="button" onClick={() => void copy()}>
+        {copied ? "Copied" : "Copy"}
+      </button>
+    </p>
   );
 }
 

@@ -28,3 +28,9 @@ fn agent_guide_examples_are_valid() {
 fn spec_examples_are_valid() {
     assert!(check("spec/language.md") >= 1);
 }
+
+#[test]
+fn llms_full_examples_are_valid() {
+    // One example each for PostgreSQL, MongoDB, ClickHouse and the cross-database one.
+    assert!(check("docs/llms-full.md") >= 4);
+}

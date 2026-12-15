@@ -1,0 +1,23 @@
+# Schematic
+
+> Schematic is a collaborative editor for database schemas (PostgreSQL, MongoDB, ClickHouse) written as plain text `.schm` files, with relationships that can cross databases. Agents read and edit the text over a REST API with a personal API token; table positions are stored separately and never appear in it.
+
+Key facts:
+
+- Authenticate with `Authorization: Bearer sch_...`. Token scopes: `read`, `comment`, `write`; a token may be limited to some projects.
+- Draft files have an integer `version`; saves send `base_version` and get a 409 with `current_version` when stale.
+- Publishing a revision snapshots the draft. Agents should prefer proposals (reviewable changes) over editing the draft.
+- Every save returns parser diagnostics; check them after each write. Never send `layout` unless asked.
+- Errors are `{"error": {"code", "message"}}`; 401 invalid token, 403 scope too low, 404 no access, 409 conflict.
+
+## Docs
+
+- [Everything in one document](/llms-full.txt): concepts, language reference, API, curl workflows, rules of thumb
+- [OpenAPI 3.1 description](/api/openapi.json): every endpoint, machine-readable
+- [Language reference](/docs/language.md): the complete syntax and semantics of `.schm`
+- [Writing schemas](/docs/writing-schemas.md): practical guide with per-engine recipes, common mistakes and diagnostics
+- [REST API guide](/docs/api.md): auth, tokens, files, revisions, proposals, comments, notifications
+
+## Optional
+
+- [Browsable API page](/api/docs): human-readable rendering of the OpenAPI document

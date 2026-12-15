@@ -1426,6 +1426,15 @@ table.tokens code,
 .token-snippet {
   font-family: ui-monospace, Menlo, monospace;
 }
+.agent-hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.agent-hint button {
+  padding: 1px 8px;
+  font-size: 12px;
+}
 table.tokens td.projects-cell {
   max-width: 200px;
 }

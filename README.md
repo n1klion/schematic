@@ -92,6 +92,12 @@ With the server running, `scripts/dev-seed.sh` creates local development users (
 
 ## API for agents
 
+Point your agent at `/llms-full.txt` on your server (for example `http://127.0.0.1:8080/llms-full.txt`): one document
+with the concepts, the language, the API and step-by-step curl workflows. `/llms.txt` is the short index in the
+[llmstxt.org](https://llmstxt.org) format; the raw guides are at `/docs/language.md`, `/docs/writing-schemas.md` and
+`/docs/api.md`. They need no authentication. The source of the document is [docs/llms-full.md](docs/llms-full.md); a
+test keeps it in sync with the API routes.
+
 Everything the web app does is available over REST. The OpenAPI 3.1 description is at `GET /api/openapi.json`
 (also `crates/server/openapi.json`), a browsable page at `GET /api/docs`, and the guide in
 [docs/api.md](docs/api.md).
