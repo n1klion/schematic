@@ -62,4 +62,29 @@ describe("History", () => {
     h.clear();
     expect(h.canUndo || h.canRedo).toBe(false);
   });
+
+  it("keeps an arrange as its own undoable step, even over the same slots", () => {
+    const h = new History();
+    const nudge = move(0, 0, 1);
+    const arrange: Move = { ...move(0, 1, 50), arrange: true };
+    h.push(nudge);
+    h.push(arrange, true);
+    h.push(move(0, 50, 51), true);
+    expect(h.undo()?.to[0]).toBe(51);
+    expect(h.undo()).toBe(arrange);
+    expect(h.undo()).toBe(nudge);
+    expect(h.undo()).toBeNull();
+  });
+
+  it("redoes an undone arrange with its flag and positions", () => {
+    const h = new History();
+    const arrange: Move = { slots: [0, 1], from: new Float32Array([0, 0, 5, 5]), to: new Float32Array([9, 9, 1, 1]), arrange: true };
+    h.push(arrange);
+    expect(h.undo()).toBe(arrange);
+    expect(h.canRedo).toBe(true);
+    const again = h.redo()!;
+    expect(again.arrange).toBe(true);
+    expect(Array.from(again.to)).toEqual([9, 9, 1, 1]);
+    expect(h.canUndo).toBe(true);
+  });
 });

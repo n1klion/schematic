@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SchemaWorker, parseModel } from "../worker/client";
-import type { Schema } from "../model";
+import type { Schema, Style } from "../model";
 import type { Count, ThreadAnchor } from "../api/comments";
 import { type RowHit, View } from "../canvas/view";
 import { measureTables } from "../render/scene";
@@ -94,6 +94,8 @@ export function useViewer(effective: "light" | "dark", onLayout?: (layoutJson: s
   const inspectorOpen = selected.length > 0 || selRef !== null;
   const inspectorOpenRef = useRef(false);
   inspectorOpenRef.current = inspectorOpen;
+  /** The style of an arrange waiting to be stored with its positions (set when it starts, taken when it lands). */
+  const arrangeStyle = useRef<Style | null>(null);
   const effectiveRef = useRef(effective);
   effectiveRef.current = effective;
   const onLayoutRef = useRef(onLayout);
@@ -108,14 +110,16 @@ export function useViewer(effective: "light" | "dark", onLayout?: (layoutJson: s
     view.onRefChange = setSelRef;
     view.onBadgeClick = (a) => eventsRef.current?.onBadge?.(a);
     view.onContextMenu = (hit, x, y) => eventsRef.current?.onContextMenu?.(hit, x, y) ?? false;
-    view.onMoved = () => {
+    view.onMoved = (move) => {
       const l = layout.current;
       const diagram = l.diagram;
       // The ghost tables of a comparison are not part of the stored layout: only the real tables' positions are.
       const real = diagram === "" ? tablesRef.current.length - ghosts.current.count : tablesRef.current.length;
       const positions = Float64Array.from(view.positions).slice(0, real * 2);
+      const style = move.arrange ? (arrangeStyle.current ?? undefined) : undefined;
+      arrangeStyle.current = null;
       l.pending = l.pending
-        .then(() => (l === layout.current ? worker.call("store", { layout: l.json, diagram, positions }) : null))
+        .then(() => (l === layout.current ? worker.call("store", { layout: l.json, diagram, positions, style }) : null))
         .then((r) => {
           if (r && l === layout.current) {
             l.json = r.layout;
@@ -139,6 +143,7 @@ export function useViewer(effective: "light" | "dark", onLayout?: (layoutJson: s
   /** Shows a placed diagram on the canvas. */
   const showPlaced = useCallback((schema: Schema, placed0: Placed) => {
     let placed = placed0;
+    arrangeStyle.current = null;
     const g = ghosts.current;
     if (g.count > 0 && placed.diagram === "") {
       // The ghosts (tables the compared version removed) belong to the main diagram only.
@@ -290,6 +295,74 @@ export function useViewer(effective: "light" | "dark", onLayout?: (layoutJson: s
     [schema, showPlaced],
   );
 
+  /**
+   * Arranges the shown diagram in `style`: every table (`all`, then the camera fits the result) or only the selected
+   * ones (`selection`, the camera stays). The tables glide to their new places; it is one undo step, and the positions
+   * and the style are stored like a drag (where the file is saved at all). Sizes are the renderer's measured cards.
+   */
+  const arrange = useCallback(async (style: Style, scope: "all" | "selection") => {
+    const view = viewRef.current;
+    const l = layout.current;
+    if (!view || !schemaRef.current) return;
+    const seq = switchSeq.current;
+    const shown = tablesRef.current;
+    // Ghost tables of a comparison are not in the layout: they follow the arranged ones.
+    const ghost = l.diagram === "" ? ghosts.current.count : 0;
+    const real = shown.length - ghost;
+    const selected = [...view.selected].filter((s) => s < real).sort((a, b) => a - b);
+    if (scope === "selection" && selected.length < 2) return;
+    try {
+      const { positions } = await worker.call("arrange", {
+        diagram: l.diagram,
+        style,
+        scope,
+        selection: scope === "selection" ? Uint32Array.from(selected, (s) => shown[s]!) : undefined,
+        positions: scope === "selection" ? Float64Array.from(view.positions.subarray(0, real * 2)) : undefined,
+        sizes: sizes.current.subarray(0, ghosts.current.first * 2),
+      });
+      if (seq !== switchSeq.current || l !== layout.current || viewRef.current !== view) return;
+      let all = positions;
+      if (ghost > 0) {
+        const g = ghosts.current;
+        const gs = new Float64Array(ghost * 2);
+        const shownSizes = new Float64Array(real * 2);
+        for (let i = 0; i < ghost; i++) {
+          gs[i * 2] = sizes.current[(g.first + i) * 2]!;
+          gs[i * 2 + 1] = sizes.current[(g.first + i) * 2 + 1]!;
+        }
+        for (let i = 0; i < real; i++) {
+          shownSizes[i * 2] = sizes.current[shown[i]! * 2]!;
+          shownSizes[i * 2 + 1] = sizes.current[shown[i]! * 2 + 1]!;
+        }
+        const at = placeGhosts(g.ids, gs, g.layout, positions, shownSizes);
+        all = new Float64Array(positions.length + at.length);
+        all.set(positions);
+        all.set(at, positions.length);
+      }
+      // Only tables that actually move take part, so a small change is a small undo entry.
+      const slots: number[] = [];
+      const candidates = scope === "selection" ? selected : Array.from(shown, (_, s) => s);
+      for (const s of candidates) {
+        if (all[s * 2] !== view.positions[s * 2] || all[s * 2 + 1] !== view.positions[s * 2 + 1]) slots.push(s);
+      }
+      const to = new Float32Array(slots.length * 2);
+      slots.forEach((s, i) => {
+        to[i * 2] = all[s * 2]!;
+        to[i * 2 + 1] = all[s * 2 + 1]!;
+      });
+      arrangeStyle.current = style;
+      if (slots.length === 0) {
+        // Nothing moves, but the style is still the diagram's choice.
+        view.onMoved?.({ slots, from: to, to, arrange: true });
+        if (scope === "all") view.fit();
+        return;
+      }
+      view.arrangeTo(slots, to, scope === "all");
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }, []);
+
   /** Selects one table and brings it to the center of the canvas. */
   const pick = useCallback((table: number) => {
     const view = viewRef.current;
@@ -360,6 +433,7 @@ export function useViewer(effective: "light" | "dark", onLayout?: (layoutJson: s
     switchDiagram,
     pick,
     highlight,
+    arrange,
     setComments,
     exportSource,
     leaveSearch,

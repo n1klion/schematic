@@ -20,15 +20,25 @@ export interface Requests {
     args: { layout: string; diagram: string; sizes?: Float64Array };
     result: { diagram: string; tables: Uint32Array; positions: Float64Array };
   };
-  /** Auto-arrange the loaded schema's diagram. */
+  /** Auto-arrange the loaded schema's diagram. With scope `all` every table gets a new position; with `selection` only
+   * the `selection` tables (schema indices) are arranged, in a block anchored where they were, and the others keep
+   * their `positions` (`[x, y]` of every table of the diagram, in the order `place` returned them; required).
+   * `sizes`: `[w, h]` per schema table, the renderer's measured card sizes. The result has `[x, y]` per diagram table. */
   arrange: {
-    args: { diagram: string; style: Style; sizes?: Float64Array };
+    args: {
+      diagram: string;
+      style: Style;
+      scope: "all" | "selection";
+      selection?: Uint32Array;
+      positions?: Float64Array;
+      sizes?: Float64Array;
+    };
     result: { positions: Float64Array };
   };
   /** The layout JSON with new positions for a diagram; `positions` has `[x, y]` for every table of the diagram, in the
-   * order `place` returned them. */
+   * order `place` returned them. With `style`, the diagram's auto-arrange style is stored as well. */
   store: {
-    args: { layout: string; diagram: string; positions: Float64Array };
+    args: { layout: string; diagram: string; positions: Float64Array; style?: Style };
     result: { layout: string };
   };
   format: { args: { text: string }; result: { text: string } };

@@ -109,33 +109,75 @@ fn main() {
     println!("diff: {:.1} ms ({} changes)", start.elapsed().as_secs_f64() * 1000.0, d.changes.len());
     let tables: Vec<usize> = (0..schema.tables.len()).collect();
     let sizes = schematic_core::layout::estimate_sizes(&schema);
-    for style in [
-        schematic_core::layout::Style::LeftToRight,
-        schematic_core::layout::Style::Pipeline,
-        schematic_core::layout::Style::Compact,
-    ] {
+    use schematic_core::layout::{Style, arrange, arrange_subset};
+    let styles = [Style::LeftToRight, Style::Pipeline, Style::Compact];
+    for style in styles {
         let start = Instant::now();
-        let points = schematic_core::layout::arrange(&schema, &tables, &sizes, style);
+        let points = arrange(&schema, &tables, &sizes, style);
         println!("arrange {style:?}: {:.0} ms", start.elapsed().as_secs_f64() * 1000.0);
-        // Sweep by x to find overlapping tables without comparing every pair.
-        let mut order: Vec<usize> = (0..points.len()).collect();
-        order.sort_by(|&a, &b| points[a].x.partial_cmp(&points[b].x).unwrap());
-        for (k, &i) in order.iter().enumerate() {
-            for &j in &order[k + 1..] {
-                if points[j].x >= points[i].x + sizes[i].w {
-                    break;
-                }
-                let (a, b) = (points[i], points[j]);
-                assert!(
-                    !(a.y < b.y + sizes[j].h && b.y < a.y + sizes[i].h),
-                    "{style:?}: {} overlaps {}",
-                    schema.tables[i].id,
-                    schema.tables[j].id
-                );
-            }
+        assert_no_overlaps(&schema, &points, &sizes, &format!("{style:?}"));
+    }
+
+    // Groups of 8 tables over the first third of the tables (the first database's tables, named `pg.tN`).
+    let mut grouped_src = src.clone();
+    let per_db = tables.len().div_ceil(3).min(schema.tables.len());
+    for g in 0..per_db / 8 {
+        let members: Vec<String> = (g * 8..g * 8 + 8).map(|i| format!("pg.t{i}")).collect();
+        writeln!(grouped_src, "group g{g} {{ {} }}", members.join(", ")).unwrap();
+    }
+    let grouped = schematic_core::parse(&grouped_src);
+    let grouped_tables: Vec<usize> = (0..grouped.tables.len()).collect();
+    let grouped_sizes = schematic_core::layout::estimate_sizes(&grouped);
+    println!("{} groups", grouped.groups.len());
+    for style in styles {
+        let start = Instant::now();
+        let points = arrange(&grouped, &grouped_tables, &grouped_sizes, style);
+        println!("arrange with groups {style:?}: {:.0} ms", start.elapsed().as_secs_f64() * 1000.0);
+        assert_no_overlaps(&grouped, &points, &grouped_sizes, &format!("grouped {style:?}"));
+    }
+
+    // Arrange only a selection (every 10th table, then 200 neighbors) in a diagram laid out already.
+    let current = arrange(&schema, &tables, &sizes, Style::LeftToRight);
+    let scattered: Vec<usize> = tables.iter().copied().step_by(10).collect();
+    let block: Vec<usize> = tables.iter().copied().take(200).collect();
+    for (name, selection) in [("every 10th table", &scattered), ("first 200 tables", &block)] {
+        for style in styles {
+            let start = Instant::now();
+            let points = arrange_subset(&schema, &tables, selection, &current, &sizes, style);
+            println!(
+                "arrange selection ({name}, {} tables) {style:?}: {:.0} ms",
+                selection.len(),
+                start.elapsed().as_secs_f64() * 1000.0
+            );
+            assert_no_overlaps(&schema, &points, &sizes, &format!("selection {style:?}"));
         }
     }
     for d in schema.diagnostics.iter().take(5) {
         println!("  {d}");
+    }
+}
+
+/// Sweeps by x to find overlapping tables without comparing every pair.
+fn assert_no_overlaps(
+    schema: &schematic_core::Schema,
+    points: &[schematic_core::layout::Point],
+    sizes: &[schematic_core::layout::Size],
+    what: &str,
+) {
+    let mut order: Vec<usize> = (0..points.len()).collect();
+    order.sort_by(|&a, &b| points[a].x.partial_cmp(&points[b].x).unwrap());
+    for (k, &i) in order.iter().enumerate() {
+        for &j in &order[k + 1..] {
+            if points[j].x >= points[i].x + sizes[i].w {
+                break;
+            }
+            let (a, b) = (points[i], points[j]);
+            assert!(
+                !(a.y < b.y + sizes[j].h && b.y < a.y + sizes[i].h),
+                "{what}: {} overlaps {}",
+                schema.tables[i].id,
+                schema.tables[j].id
+            );
+        }
     }
 }

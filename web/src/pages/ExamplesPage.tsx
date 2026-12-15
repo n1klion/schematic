@@ -12,6 +12,7 @@ import { ExportMenu } from "../export/ExportMenu";
 import { exportBaseName } from "../export/options";
 import { fromWasm } from "../export/text";
 import { ViewerShell } from "../viewer/ViewerShell";
+import { ArrangeMenu } from "../viewer/ArrangeMenu";
 
 const src = new URLSearchParams(location.search).get("src");
 
@@ -75,6 +76,7 @@ export function ExamplesPage({ env }: { env: Env }) {
               Editor
             </Button>
           )}
+          <ArrangeMenu viewer={v} saves={false} />
           <ExportMenu viewer={v} theme={env.theme.effective} baseName={baseName} generate={source ? async (format) => fromWasm(await exportText(source, format)) : null} />
           {selected.length > 0 && <span data-testid="selection">{selected.length} selected</span>}
           {error && <span className="text-sm text-destructive">{error}</span>}

@@ -12,6 +12,7 @@ import { Builder, type Instances, LINE_WORDS, NO_SLOT, type Scene, buildGroups, 
 import type { Highlights } from "../render/highlights";
 import type { DiagramSnapshot } from "../export/snapshot";
 import { type Theme, light, rgba } from "../render/theme";
+import { ARRANGE_MS, fitCamera, interpolate, lerpCamera, progress } from "./animate";
 import { relatedSlots } from "./focus";
 import { Grid } from "./grid";
 import { History, type Move } from "./history";
@@ -97,6 +98,8 @@ export class View {
   /** The last history entry came from arrow keys at this time (0: it did not). */
   private arrowAt = 0;
   private resizeObserver: ResizeObserver;
+  /** The running arrange animation, if any. */
+  private animation: { finish: () => void; cancel: () => void } | null = null;
 
   constructor(
     readonly canvas: HTMLCanvasElement,
@@ -121,6 +124,8 @@ export class View {
 
   dispose() {
     this.resizeObserver.disconnect();
+    this.animation?.cancel();
+    this.animation = null;
     cancelAnimationFrame(this.frame);
     this.canvas.removeEventListener("wheel", this.onWheel);
     this.canvas.removeEventListener("pointerdown", this.onPointerDown);
@@ -135,6 +140,8 @@ export class View {
 
   /** Shows `tables` (schema indices) at `positions` (`[x, y]` per table); `sizes` are `[w, h]` per schema table. */
   show(schema: Schema, tables: Uint32Array, sizes: Float64Array, positions: Float64Array) {
+    this.animation?.cancel();
+    this.animation = null;
     this.schema = schema;
     this.tables = tables;
     this.allSizes = sizes;
@@ -287,26 +294,30 @@ export class View {
 
   /** Zooms to show `slots` (all tables when `null`). */
   fitSlots(slots: Iterable<number> | null) {
+    const camera = this.cameraFor(slots, this.positions);
+    if (camera) this.camera = camera;
+    this.invalidate();
+  }
+
+  /** The camera that shows `slots` (all tables when `null`) at `positions`; null when there is nothing to show. */
+  private cameraFor(slots: Iterable<number> | null, positions: ArrayLike<number>): Camera | null {
     const s = this.scene;
-    if (!s || s.tables.length === 0) return this.invalidate();
+    if (!s || s.tables.length === 0) return null;
     let x0 = Infinity;
     let y0 = Infinity;
     let x1 = -Infinity;
     let y1 = -Infinity;
     const add = (i: number) => {
-      x0 = Math.min(x0, this.positions[i * 2]!);
-      y0 = Math.min(y0, this.positions[i * 2 + 1]!);
-      x1 = Math.max(x1, this.positions[i * 2]! + s.sizes[i * 2]!);
-      y1 = Math.max(y1, this.positions[i * 2 + 1]! + s.sizes[i * 2 + 1]!);
+      x0 = Math.min(x0, positions[i * 2]!);
+      y0 = Math.min(y0, positions[i * 2 + 1]!);
+      x1 = Math.max(x1, positions[i * 2]! + s.sizes[i * 2]!);
+      y1 = Math.max(y1, positions[i * 2 + 1]! + s.sizes[i * 2 + 1]!);
     };
     if (slots) for (const i of slots) add(i);
     else for (let i = 0; i < s.tables.length; i++) add(i);
-    if (x0 === Infinity) return this.invalidate();
-    const pad = 80;
+    if (x0 === Infinity) return null;
     const { width, height } = this.renderer;
-    const zoom = clamp(Math.min(width / (x1 - x0 + 2 * pad), height / (y1 - y0 + 2 * pad)), MIN_ZOOM, 1);
-    this.camera = { zoom, x: (x0 + x1) / 2 - width / zoom / 2, y: (y0 + y1) / 2 - height / zoom / 2 };
-    this.invalidate();
+    return fitCamera({ x0, y0, x1, y1 }, width, height, { minZoom: MIN_ZOOM, maxZoom: 1 });
   }
 
   /** The slot under a world point, topmost first. */
@@ -365,13 +376,93 @@ export class View {
   }
 
   undo() {
+    this.settle();
     const m = this.history.undo();
     if (m) this.apply(m, m.from);
   }
 
   redo() {
+    this.settle();
     const m = this.history.redo();
     if (m) this.apply(m, m.to);
+  }
+
+  /**
+   * Moves `slots` to `to` (`[x, y]` per slot) as an auto-arrange: the tables glide there (`ARRANGE_MS`), then it is one
+   * undo entry and `onMoved` reports it. With `fit`, the camera glides to show the whole diagram. Only the position
+   * texels change per frame; the scene is not rebuilt.
+   */
+  arrangeTo(slots: number[], to: Float32Array, fit: boolean) {
+    this.settle();
+    const from = this.gather(slots);
+    if (from.every((v, i) => v === to[i])) {
+      if (fit) this.fit();
+      return;
+    }
+    const move: Move = { slots, from, to, arrange: true };
+    const target = fit ? this.cameraFor(null, this.afterMove(slots, to)) : null;
+    this.glide(slots, from, to, target, () => {
+      this.arrowAt = 0;
+      this.history.push(move);
+      this.onMoved?.(move);
+    });
+  }
+
+  /** Finishes a running animation at once (its end state is applied and reported). */
+  settle() {
+    this.animation?.finish();
+  }
+
+  /** The positions of every slot once `slots` are at `xy`. */
+  private afterMove(slots: number[], xy: Float32Array): Float32Array {
+    const all = this.positions.slice();
+    slots.forEach((slot, i) => {
+      all[slot * 2] = xy[i * 2]!;
+      all[slot * 2 + 1] = xy[i * 2 + 1]!;
+    });
+    return all;
+  }
+
+  /** Animates `slots` from `from` to `to` (and the camera to `camera`); `done` runs once they have arrived. */
+  private glide(slots: number[], from: Float32Array, to: Float32Array, camera: Camera | null, done: () => void) {
+    this.settle();
+    const start = performance.now();
+    const camera0 = this.camera;
+    const frame = new Float32Array(from.length);
+    const animation = {
+      id: 0,
+      cancel: () => cancelAnimationFrame(animation.id),
+      finish: () => {
+        cancelAnimationFrame(animation.id);
+        this.animation = null;
+        this.moveTables(slots, to);
+        if (camera) this.camera = camera;
+        this.invalidate();
+        done();
+      },
+    };
+    const step = () => {
+      const t = (performance.now() - start) / ARRANGE_MS;
+      if (t >= 1) return animation.finish();
+      const e = progress(t * ARRANGE_MS);
+      interpolate(from, to, e, frame);
+      this.shift(slots, frame);
+      if (camera) this.camera = lerpCamera(camera0, camera, e);
+      this.draw();
+      animation.id = requestAnimationFrame(step);
+    };
+    this.animation = animation;
+    animation.id = requestAnimationFrame(step);
+  }
+
+  /** One animation frame: the position texels (one upload) and the group boxes; the hit grid waits for the end. */
+  private shift(slots: number[], xy: Float32Array) {
+    slots.forEach((slot, i) => {
+      this.positions[slot * 2] = xy[i * 2]!;
+      this.positions[slot * 2 + 1] = xy[i * 2 + 1]!;
+    });
+    this.renderer.setPositions(slots, xy);
+    if (this.schema && this.schema.groups.length > 0) this.updateGroups();
   }
 
   /** Moves the selection by `(dx, dy)` world units as one undo entry (merged with a recent arrow move). */
@@ -418,6 +509,12 @@ export class View {
 
   private apply(m: Move, xy: Float32Array) {
     this.arrowAt = 0;
+    if (m.arrange) {
+      // An arrange glides back (or forth) and leaves the selection as it is.
+      const from = this.gather(m.slots);
+      this.glide(m.slots, from, xy, null, () => this.onMoved?.({ slots: m.slots, from, to: xy, arrange: true }));
+      return;
+    }
     this.moveTables(m.slots, xy);
     this.select(m.slots);
     this.onMoved?.({ slots: m.slots, from: this.gather(m.slots), to: xy });
@@ -511,6 +608,7 @@ export class View {
   };
 
   private onPointerDown = (e: PointerEvent) => {
+    this.settle();
     this.canvas.focus({ preventScroll: true });
     if (e.button === 0 && this.badges.length > 0 && !this.space) {
       const [bx, by] = this.world(e);
@@ -623,6 +721,7 @@ export class View {
   };
 
   private handleKey(e: KeyboardEvent, mod: boolean): boolean {
+    this.settle();
     const { width, height } = this.renderer;
     if (e.code === "Space" && !mod) {
       this.space = true;

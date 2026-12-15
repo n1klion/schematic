@@ -5,6 +5,8 @@ export interface Move {
   slots: number[];
   from: Float32Array;
   to: Float32Array;
+  /** An auto-arrange: undo and redo animate it and leave the selection alone, and it never merges with other moves. */
+  arrange?: boolean;
 }
 
 export const MAX_HISTORY = 200;
@@ -30,7 +32,7 @@ export class History {
    * (keeping its `from`) instead of adding an entry. */
   push(move: Move, merge = false) {
     const last = this.last;
-    if (merge && last && this.redos.length === 0 && sameSlots(last.slots, move.slots)) {
+    if (merge && last && !last.arrange && !move.arrange && this.redos.length === 0 && sameSlots(last.slots, move.slots)) {
       last.to = move.to;
       return;
     }

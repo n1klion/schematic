@@ -70,16 +70,40 @@ impl Document {
         arrange(&self.schema, diagram, style, sizes).map_err(|e| JsError::new(&e))
     }
 
+    /// Auto layout of only some tables of a diagram: `tables` are table indices (the selection), `positions` the current
+    /// `[x, y]` of every table of the diagram (`diagramTables()` order). Returns positions in that shape; tables outside
+    /// the selection keep theirs. The arranged block is anchored where the selection was and shifted right/down only as
+    /// far as needed to clear the other tables.
+    #[wasm_bindgen(js_name = arrangeSubset)]
+    pub fn arrange_subset(
+        &self,
+        diagram: &str,
+        style: &str,
+        tables: Vec<u32>,
+        positions: Vec<f64>,
+        sizes: Option<Vec<f64>>,
+    ) -> Result<Vec<f64>, JsError> {
+        let selected: Vec<usize> = tables.into_iter().map(|t| t as usize).collect();
+        arrange_subset(&self.schema, diagram, style, &selected, &positions, sizes).map_err(|e| JsError::new(&e))
+    }
+
     /// Positions of a diagram from a stored layout (JSON); tables without one are placed next to related tables.
     pub fn resolve(&self, layout_json: &str, diagram: &str, sizes: Option<Vec<f64>>) -> Result<Vec<f64>, JsError> {
         resolve(&self.schema, layout_json, diagram, sizes).map_err(|e| JsError::new(&e))
     }
 
     /// The layout with new positions for a diagram (`positions` in `diagramTables()` order), pruned of tables and
-    /// diagrams that no longer exist. Returns the layout JSON to store.
+    /// diagrams that no longer exist. With `style`, the diagram's auto-arrange style is stored too (it applies to tables
+    /// added later). Returns the layout JSON to store.
     #[wasm_bindgen(js_name = storePositions)]
-    pub fn store_positions(&self, layout_json: &str, diagram: &str, positions: Vec<f64>) -> Result<String, JsError> {
-        store_positions(&self.schema, layout_json, diagram, &positions).map_err(|e| JsError::new(&e))
+    pub fn store_positions(
+        &self,
+        layout_json: &str,
+        diagram: &str,
+        positions: Vec<f64>,
+        style: Option<String>,
+    ) -> Result<String, JsError> {
+        store_positions(&self.schema, layout_json, diagram, &positions, style.as_deref()).map_err(|e| JsError::new(&e))
     }
 }
 
@@ -155,13 +179,38 @@ pub fn arrange(schema: &Schema, diagram: &str, style_name: &str, s: Option<Vec<f
     Ok(flat(layout::arrange(schema, &tables, &sizes, style)))
 }
 
+pub fn arrange_subset(
+    schema: &Schema,
+    diagram: &str,
+    style_name: &str,
+    selected: &[usize],
+    positions: &[f64],
+    s: Option<Vec<f64>>,
+) -> Result<Vec<f64>, String> {
+    let (tables, sizes, style) = (tables(schema, diagram)?, sizes(schema, s)?, style(style_name)?);
+    if positions.len() != tables.len() * 2 {
+        return Err(format!("expected {} positions, got {} numbers", tables.len(), positions.len()));
+    }
+    if let Some(t) = selected.iter().find(|t| !tables.contains(t)) {
+        return Err(format!("table {t} is not in diagram `{diagram}`"));
+    }
+    let current: Vec<Point> = positions.chunks(2).map(|c| Point { x: c[0], y: c[1] }).collect();
+    Ok(flat(layout::arrange_subset(schema, &tables, selected, &current, &sizes, style)))
+}
+
 pub fn resolve(schema: &Schema, layout_json: &str, diagram: &str, s: Option<Vec<f64>>) -> Result<Vec<f64>, String> {
     let layout = Layout::from_json(layout_json).map_err(|e| format!("invalid layout: {e}"))?;
     let (tables, sizes) = (tables(schema, diagram)?, sizes(schema, s)?);
     Ok(flat(layout::resolve(schema, &layout, diagram, &tables, &sizes)))
 }
 
-pub fn store_positions(schema: &Schema, layout_json: &str, diagram: &str, positions: &[f64]) -> Result<String, String> {
+pub fn store_positions(
+    schema: &Schema,
+    layout_json: &str,
+    diagram: &str,
+    positions: &[f64],
+    style_name: Option<&str>,
+) -> Result<String, String> {
     let mut layout = Layout::from_json(layout_json).map_err(|e| format!("invalid layout: {e}"))?;
     let tables = tables(schema, diagram)?;
     if positions.len() != tables.len() * 2 {
@@ -169,6 +218,9 @@ pub fn store_positions(schema: &Schema, layout_json: &str, diagram: &str, positi
     }
     let points: Vec<Point> = positions.chunks(2).map(|c| Point { x: c[0], y: c[1] }).collect();
     layout.set_positions(schema, diagram, &tables, &points);
+    if let Some(name) = style_name {
+        layout.diagrams.entry(diagram.to_string()).or_default().style = Some(style(name)?);
+    }
     layout.prune(schema);
     Ok(layout.to_json())
 }
@@ -184,9 +236,27 @@ mod tests {
         let schema = schematic_core::parse(SRC);
         let xy = arrange(&schema, "", "compact", None).unwrap();
         assert_eq!(xy.len(), schema.tables.len() * 2);
-        let json = store_positions(&schema, "", "", &xy).unwrap();
+        let json = store_positions(&schema, "", "", &xy, None).unwrap();
         let back = resolve(&schema, &json, "", None).unwrap();
         assert_eq!(back, xy);
+    }
+
+    #[test]
+    fn subset_keeps_unselected_tables_and_style_is_stored() {
+        let schema = schematic_core::parse(SRC);
+        let xy = arrange(&schema, "", "left_to_right", None).unwrap();
+        let after = arrange_subset(&schema, "", "compact", &[1, 2, 3], &xy, None).unwrap();
+        assert_eq!(after.len(), xy.len());
+        for t in [0usize, 4, 5, 6, 7, 8, 9] {
+            assert_eq!(after[t * 2..t * 2 + 2], xy[t * 2..t * 2 + 2], "table {t}");
+        }
+        assert!(arrange_subset(&schema, "", "compact", &[99], &xy, None).unwrap_err().contains("not in diagram"));
+        assert!(
+            arrange_subset(&schema, "", "compact", &[1], &[0.0], None).unwrap_err().contains("expected 10 positions")
+        );
+        let json = store_positions(&schema, "", "", &after, Some("compact")).unwrap();
+        assert!(json.contains("\"style\": \"compact\""), "{json}");
+        assert!(store_positions(&schema, "", "", &after, Some("sideways")).unwrap_err().contains("unknown style"));
     }
 
     #[test]
@@ -196,7 +266,7 @@ mod tests {
         assert!(arrange(&schema, "Nope", "compact", None).unwrap_err().contains("no diagram"));
         assert!(arrange(&schema, "", "compact", Some(vec![1.0])).unwrap_err().contains("expected 10 sizes"));
         assert!(resolve(&schema, "{", "", None).unwrap_err().contains("invalid layout"));
-        assert!(store_positions(&schema, "", "", &[1.0]).unwrap_err().contains("expected 10 positions"));
+        assert!(store_positions(&schema, "", "", &[1.0], None).unwrap_err().contains("expected 10 positions"));
     }
 
     #[test]

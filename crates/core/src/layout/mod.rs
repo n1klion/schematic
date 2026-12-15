@@ -165,6 +165,132 @@ pub fn arrange(schema: &Schema, tables: &[usize], sizes: &[Size], style: Style) 
     local.into_iter().map(|p| Point { x: p.x.round(), y: p.y.round() }).collect()
 }
 
+/// Clearance kept between an arranged selection and the tables around it.
+pub const SUBSET_GAP: f64 = 40.0;
+/// How many shift candidates per axis `arrange_subset` weighs; the first free spot found is almost always among the
+/// nearest few, and the fallbacks (right of / below everything) are always included.
+const SUBSET_CANDIDATES: usize = 80;
+
+type Rect = (f64, f64, f64, f64);
+
+fn overlap(a: Rect, b: Rect) -> bool {
+    a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3
+}
+
+/// The frame the renderer draws around group members: their bounds plus padding and room for the title.
+fn group_frame(members: impl Iterator<Item = Rect>) -> Option<Rect> {
+    let mut b: Option<Rect> = None;
+    for r in members {
+        b = Some(b.map_or(r, |b| (b.0.min(r.0), b.1.min(r.1), b.2.max(r.2), b.3.max(r.3))));
+    }
+    b.map(|b| (b.0 - GROUP_PADDING, b.1 - GROUP_PADDING - GROUP_TITLE, b.2 + GROUP_PADDING, b.3 + GROUP_PADDING))
+}
+
+/// Arranges only `selected` (table indices, a subset of `tables`) in `style` and leaves every other table where it is.
+///
+/// `current` holds the positions of `tables` (same order); the result has the same shape. The arranged block is anchored
+/// at the top-left corner of the selection's current bounding box. When it would overlap a fixed table (or the frame of
+/// a group none of whose members is selected), it is shifted right and down by the smallest total distance that clears
+/// those tables by [`SUBSET_GAP`]; candidate spots are the edges of the fixed tables, and the spot right of everything
+/// always works.
+pub fn arrange_subset(
+    schema: &Schema,
+    tables: &[usize],
+    selected: &[usize],
+    current: &[Point],
+    sizes: &[Size],
+    style: Style,
+) -> Vec<Point> {
+    assert_eq!(tables.len(), current.len(), "one current position per table");
+    let chosen: std::collections::HashSet<usize> = selected.iter().copied().collect();
+    let sel: Vec<usize> = tables.iter().copied().filter(|t| chosen.contains(t)).collect();
+    if sel.is_empty() {
+        return current.to_vec();
+    }
+    let at: HashMap<usize, Point> = tables.iter().copied().zip(current.iter().copied()).collect();
+    let rect_of = |t: usize, p: Point| -> Rect { (p.x, p.y, p.x + sizes[t].w, p.y + sizes[t].h) };
+
+    // Where the selection is now, and the block it becomes.
+    let anchor = sel.iter().fold((f64::INFINITY, f64::INFINITY), |a, &t| (a.0.min(at[&t].x), a.1.min(at[&t].y)));
+    let block = arrange(schema, &sel, sizes, style);
+    let min = block.iter().fold((f64::INFINITY, f64::INFINITY), |a, p| (a.0.min(p.x), a.1.min(p.y)));
+    let base = (anchor.0 - min.0, anchor.1 - min.1);
+    let placed: HashMap<usize, Point> = sel.iter().copied().zip(block.iter().copied()).collect();
+    // The block's extent, group frames of the selected groups included, in arranged coordinates.
+    let mut extent = sel
+        .iter()
+        .map(|&t| rect_of(t, placed[&t]))
+        .fold((f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY), |b, r| {
+            (b.0.min(r.0), b.1.min(r.1), b.2.max(r.2), b.3.max(r.3))
+        });
+    let mut obstacles: Vec<Rect> = Vec::new();
+    for g in &schema.groups {
+        let selected_members = g.tables.iter().filter(|t| placed.contains_key(t));
+        if selected_members.clone().next().is_some() {
+            if let Some(f) = group_frame(selected_members.map(|&t| rect_of(t, placed[&t]))) {
+                extent = (extent.0.min(f.0), extent.1.min(f.1), extent.2.max(f.2), extent.3.max(f.3));
+            }
+        } else if let Some(f) = group_frame(g.tables.iter().filter(|t| at.contains_key(t)).map(|&t| rect_of(t, at[&t])))
+        {
+            obstacles.push((f.0 - SUBSET_GAP, f.1 - SUBSET_GAP, f.2 + SUBSET_GAP, f.3 + SUBSET_GAP));
+        }
+    }
+    for &t in tables.iter().filter(|t| !placed.contains_key(t)) {
+        let r = rect_of(t, at[&t]);
+        obstacles.push((r.0 - SUBSET_GAP, r.1 - SUBSET_GAP, r.2 + SUBSET_GAP, r.3 + SUBSET_GAP));
+    }
+
+    // The block at translation (dx, dy) beyond `base`.
+    let moved = |dx: f64, dy: f64| -> Rect {
+        (extent.0 + base.0 + dx, extent.1 + base.1 + dy, extent.2 + base.0 + dx, extent.3 + base.1 + dy)
+    };
+    let free = |dx: f64, dy: f64| {
+        let b = moved(dx, dy);
+        !obstacles.iter().any(|&o| overlap(b, o))
+    };
+    let (mut dx, mut dy) = (0.0, 0.0);
+    if !free(0.0, 0.0) {
+        let home = moved(0.0, 0.0);
+        let mut xs = vec![0.0];
+        let mut ys = vec![0.0];
+        let (mut right, mut bottom) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+        for &o in &obstacles {
+            right = right.max(o.2);
+            bottom = bottom.max(o.3);
+            // The edges of the obstacles the block meets in its row (for x) or its column (for y) can free it.
+            if o.1 < home.3 && home.1 < o.3 && o.2 > home.0 {
+                xs.push(o.2 - home.0);
+            }
+            if o.0 < home.2 && home.0 < o.2 && o.3 > home.1 {
+                ys.push(o.3 - home.1);
+            }
+        }
+        // Obstacles are inflated by the gap, so these land exactly SUBSET_GAP clear of the table they pass.
+        let fallback_x = (right - home.0).max(0.0);
+        let fallback_y = (bottom - home.1).max(0.0);
+        for (v, fallback) in [(&mut xs, fallback_x), (&mut ys, fallback_y)] {
+            v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            v.dedup();
+            v.truncate(SUBSET_CANDIDATES);
+            if !v.contains(&fallback) {
+                v.push(fallback);
+            }
+        }
+        let mut candidates: Vec<(f64, f64)> = xs.iter().flat_map(|&x| ys.iter().map(move |&y| (x, y))).collect();
+        candidates.sort_by(|a, b| (a.0 + a.1).partial_cmp(&(b.0 + b.1)).unwrap().then(a.1.partial_cmp(&b.1).unwrap()));
+        (dx, dy) = candidates.into_iter().find(|&(x, y)| free(x, y)).unwrap_or((fallback_x, 0.0));
+    }
+    let shift = (base.0 + dx, base.1 + dy);
+    tables
+        .iter()
+        .zip(current)
+        .map(|(t, &p)| match placed.get(t) {
+            Some(q) => Point { x: (q.x + shift.0).round(), y: (q.y + shift.1).round() },
+            None => p,
+        })
+        .collect()
+}
+
 /// Places tables without a position next to a placed neighbor (or right of everything), never moving placed ones.
 pub fn place_new(
     schema: &Schema,

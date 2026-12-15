@@ -519,6 +519,26 @@ export class Renderer {
     this.uploadTexel(slot);
   }
 
+  /** Moves several tables (`xy`: `[x, y]` per slot) with one texture upload of the rows they span, for animations. */
+  setPositions(slots: ArrayLike<number>, xy: ArrayLike<number>) {
+    if (slots.length === 0) return;
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let i = 0; i < slots.length; i++) {
+      const slot = slots[i]!;
+      this.tableData[slot * 4] = xy[i * 2]!;
+      this.tableData[slot * 4 + 1] = xy[i * 2 + 1]!;
+      lo = Math.min(lo, slot);
+      hi = Math.max(hi, slot);
+    }
+    const gl = this.gl;
+    const first = Math.floor(lo / TABLE_TEX_WIDTH);
+    const last = Math.floor(hi / TABLE_TEX_WIDTH);
+    gl.bindTexture(gl.TEXTURE_2D, this.tableTex);
+    const rows = this.tableData.subarray(first * TABLE_TEX_WIDTH * 4, (last + 1) * TABLE_TEX_WIDTH * 4);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, first, TABLE_TEX_WIDTH, last - first + 1, gl.RGBA, gl.FLOAT, rows);
+  }
+
   setSelected(slot: number, selected: boolean) {
     this.setState(slot, selected ? 1 : 0);
   }

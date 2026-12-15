@@ -66,6 +66,7 @@ import { DiffLegend } from "../viewer/DiffLegend";
 import { type CanvasEvents, parseSchema, useViewer } from "../viewer/useViewer";
 import { ViewerShell } from "../viewer/ViewerShell";
 import { ExportMenu } from "../export/ExportMenu";
+import { ArrangeMenu } from "../viewer/ArrangeMenu";
 import { exportBaseName } from "../export/options";
 import { fetchServerExport } from "../export/text";
 
@@ -738,6 +739,7 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
               <GitPullRequest />
               {openProposals > 0 && <CountDot n={openProposals} />}
             </IconButton>
+            <ArrangeMenu viewer={viewer} saves={canEdit && !readOnly} />
             <ExportMenu viewer={viewer} theme={env.theme.effective} baseName={exportBase} generate={generateExport} />
             {canEdit && (
               <Button variant="outline" size="sm" onClick={() => setDialog({ kind: "share" })}>
