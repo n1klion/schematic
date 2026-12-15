@@ -1728,3 +1728,23 @@ table.tokens td.projects-cell {
   height: 10px;
   border-radius: 2px;
 }
+.compare-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.compare-control label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+.compare-control select {
+  max-width: 190px;
+}
+.banner.revision-banner button.plain[aria-pressed="true"] {
+  background: var(--hover);
+}
+li.removed-file {
+  cursor: default;
+}

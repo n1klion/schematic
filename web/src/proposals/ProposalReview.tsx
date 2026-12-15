@@ -13,8 +13,6 @@ import {
   withdrawProposal,
 } from "../api/proposals";
 import { type EditorDoc, useEditorPane } from "../editor/useEditorPane";
-import { dark, light } from "../render/theme";
-import type { MarkCounts } from "../render/highlights";
 import { useRealtime, useRealtimeConnected } from "../realtime/hooks";
 import { Link, isPlainClick, navigate, proposalPath, proposalsListPath } from "../router";
 import { AuthMenu } from "../ui/AuthMenu";
@@ -24,6 +22,7 @@ import { RoleBadge } from "../ui/RoleBadge";
 import { ThemeToggle } from "../ui/ThemeToggle";
 import type { Env } from "../ui/env";
 import { parseSchema, useViewer } from "../viewer/useViewer";
+import { DiffLegend } from "../viewer/DiffLegend";
 import { ViewerShell } from "../viewer/ViewerShell";
 import { type ApplyMode, ApplyModal, RejectModal } from "./ActionModals";
 import { CHANGE_MARK, STATUS_LABEL, canModify, hasFile } from "./format";
@@ -364,7 +363,7 @@ export function ProposalReview({ project, number, path, env, onRefresh }: Props)
       editorOpen={editor.open}
       overlay={
         <>
-          {viewer.marks && <Legend marks={viewer.marks} theme={env.theme.effective} />}
+          {viewer.marks && <DiffLegend marks={viewer.marks} theme={env.theme.effective} />}
           {loading && !schema && <div className="canvas-note">Loading…</div>}
         </>
       }
@@ -466,26 +465,6 @@ function ReviewFiles({
           ))}
         </ul>
       )}
-    </div>
-  );
-}
-
-/** What the colors on the canvas mean, with the counts of tables. */
-function Legend({ marks, theme }: { marks: MarkCounts; theme: "light" | "dark" }) {
-  const colors = (theme === "dark" ? dark : light).diff;
-  const items = [
-    { key: "added", label: "New", n: marks.added, color: colors.added },
-    { key: "modified", label: "Changed", n: marks.modified, color: colors.modified },
-    { key: "removed", label: "Removed", n: marks.removed, color: colors.removed },
-  ] as const;
-  return (
-    <div className="diff-legend" aria-label="Legend of the visual diff">
-      {items.map((i) => (
-        <span key={i.key} className="legend-item" title={`${i.label} tables`}>
-          <span className="swatch" style={{ background: i.color }} />
-          {i.label} {i.n}
-        </span>
-      ))}
     </div>
   );
 }

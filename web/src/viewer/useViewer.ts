@@ -108,7 +108,9 @@ export function useViewer(effective: "light" | "dark", onLayout?: (layoutJson: s
     view.onMoved = () => {
       const l = layout.current;
       const diagram = l.diagram;
-      const positions = Float64Array.from(view.positions);
+      // The ghost tables of a comparison are not part of the stored layout: only the real tables' positions are.
+      const real = diagram === "" ? tablesRef.current.length - ghosts.current.count : tablesRef.current.length;
+      const positions = Float64Array.from(view.positions).slice(0, real * 2);
       l.pending = l.pending
         .then(() => (l === layout.current ? worker.call("store", { layout: l.json, diagram, positions }) : null))
         .then((r) => {

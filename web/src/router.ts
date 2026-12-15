@@ -72,6 +72,29 @@ export function parseThreadParam(search: string): string | null {
 /** True for `?panel=proposals`: the link back from a proposal review opens the proposals panel. */
 export const parseProposalsParam = (search: string): boolean => new URLSearchParams(search).get("panel") === "proposals";
 
+/** What a revision is compared with: the previous one, the current draft, or another revision. */
+export type CompareTarget = { kind: "previous" } | { kind: "draft" } | { kind: "revision"; number: number };
+
+/** `?compare=prev|draft|<n>` of a revision URL, or null (absent or invalid). */
+export function parseCompareParam(search: string): CompareTarget | null {
+  const v = new URLSearchParams(search).get("compare");
+  if (v === "prev") return { kind: "previous" };
+  if (v === "draft") return { kind: "draft" };
+  if (v !== null && /^[1-9]\d{0,8}$/.test(v)) return { kind: "revision", number: Number(v) };
+  return null;
+}
+
+/** The value of `?compare=` for a target (the inverse of `parseCompareParam`). */
+export const compareParam = (t: CompareTarget): string => (t.kind === "previous" ? "prev" : t.kind === "draft" ? "draft" : String(t.number));
+
+/** True for `?changes=1` on a draft URL: highlight the unpublished changes against the latest revision. */
+export const parseChangesParam = (search: string): boolean => new URLSearchParams(search).get("changes") === "1";
+
+/** The current query string of the address bar (with the `?`, or ""); re-renders on navigation. */
+export function useSearch(): string {
+  return useSyncExternalStore(subscribe, () => location.search);
+}
+
 /** The current `?thread=` of the address bar; re-renders on navigation. */
 export function useThreadParam(): string | null {
   const search = useSyncExternalStore(subscribe, () => location.search);
@@ -105,9 +128,16 @@ export function Link({ to, replace, onClick, target, ...rest }: AnchorHTMLAttrib
 }
 
 /** The URL of a revision (optionally of one of its files) that `matchRoute` understands. */
-export function revisionPath(projectId: string, number: number, path?: string | null): string {
+export function revisionPath(projectId: string, number: number, path?: string | null, compare?: CompareTarget | null): string {
   const base = `/p/${encodeURIComponent(projectId)}/r/${number}`;
-  return path ? `${base}/f/${encodeURIComponent(path)}` : base;
+  const url = path ? `${base}/f/${encodeURIComponent(path)}` : base;
+  return compare ? `${url}?compare=${compareParam(compare)}` : url;
+}
+
+/** The URL of a draft file (`/p/:id/f/:fileId`, or the project when `fileId` is null), optionally with `?changes=1`. */
+export function draftPath(projectId: string, fileId: string | null, changes = false): string {
+  const base = `/p/${encodeURIComponent(projectId)}${fileId ? `/f/${encodeURIComponent(fileId)}` : ""}`;
+  return changes ? `${base}?changes=1` : base;
 }
 
 /** The URL of a proposal review (optionally of one of its files) that `matchRoute` understands. */

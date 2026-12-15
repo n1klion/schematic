@@ -3,6 +3,7 @@ import type { ThreadAnchor } from "../api/comments";
 import { ApiError } from "../api/client";
 import { listThreads } from "../api/comments";
 import {
+  type DiffFile,
   type FileFull,
   type FileInfo,
   type RevisionDetail,
@@ -31,7 +32,11 @@ import { ThreadPanel } from "../comments/ThreadPanel";
 import { type AnchorRef, type Who, anchorIn, anchorOf, canComment } from "../comments/threads";
 import { useComments } from "../comments/useComments";
 import { type EditorDoc, useEditorPane } from "../editor/useEditorPane";
-import { FileList } from "../project/FileList";
+import { FileList, FileMarkSymbol } from "../project/FileList";
+import { CompareControl } from "../project/CompareControl";
+import { ComparePanel } from "../project/ComparePanel";
+import { type FileMark, baseRef, compareTitle, effectiveTarget, legendLabels, markFiles } from "../project/compare";
+import { loadBaseFile, loadCompare, useRevisionDiff } from "../project/compareBase";
 import { HistoryPanel } from "../project/HistoryPanel";
 import { PublishModal } from "../project/PublishModal";
 import { ProposalsPanel } from "../proposals/ProposalsPanel";
@@ -42,7 +47,7 @@ import { validatePath } from "../project/paths";
 import { ShareDialog } from "../project/ShareDialog";
 import { useRealtime, useRealtimeConnected } from "../realtime/hooks";
 import type { ProjectChange } from "../realtime/socket";
-import { Link, navigate, parseProposalsParam, revisionPath, useThreadParam } from "../router";
+import { type CompareTarget, Link, draftPath, navigate, parseChangesParam, parseCompareParam, parseProposalsParam, revisionPath, useSearch, useThreadParam } from "../router";
 import { AuthMenu, AuthModal } from "../ui/AuthMenu";
 import { ContextMenu, type MenuItem } from "../ui/ContextMenu";
 import { DiagnosticList } from "../ui/DiagnosticList";
@@ -50,7 +55,8 @@ import { ConfirmModal, TextPromptModal } from "../ui/Modal";
 import { RoleBadge } from "../ui/RoleBadge";
 import { ThemeToggle } from "../ui/ThemeToggle";
 import type { Env } from "../ui/env";
-import { type CanvasEvents, useViewer } from "../viewer/useViewer";
+import { DiffLegend } from "../viewer/DiffLegend";
+import { type CanvasEvents, parseSchema, useViewer } from "../viewer/useViewer";
 import { ViewerShell } from "../viewer/ViewerShell";
 
 /** The open file: its version (bumped by every save) and the saver (text + layout) bound to it. */
@@ -106,11 +112,23 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
   // Proposals: the panel (also opened by the link back from a review) and a counter that follows the socket.
   const [proposalsOpen, setProposalsOpen] = useState(() => parseProposalsParam(location.search));
   const [proposalsKey, setProposalsKey] = useState(0);
-  const [compareDraft, setCompareDraft] = useState<number | null>(null);
+  // The visual diff: a revision against another version (`?compare=`), or the draft against the latest revision (`?changes=1`).
+  const search = useSearch();
+  const [diffPanelOpen, setDiffPanelOpen] = useState(true);
+  const [revTexts, setRevTexts] = useState<{ base: string; next: string } | null>(null);
   const [rev, setRev] = useState<RevisionDetail | null>(null);
   /** Someone else saved the open file while this tab has no unsaved edits. */
   const [remoteUpdate, setRemoteUpdate] = useState(false);
   const readOnly = revision !== null;
+  const compareTarget: CompareTarget | null = revision ? effectiveTarget(parseCompareParam(search), revision.number) : null;
+  const compareKey = compareTarget ? JSON.stringify(compareTarget) : "";
+  const latest = project.latest_revision;
+  /** The draft is shown with its unpublished changes highlighted against the latest revision. */
+  const changesOn = !readOnly && latest !== null && parseChangesParam(search);
+  const changesRef = useRef(changesOn);
+  changesRef.current = changesOn;
+  const latestRef = useRef(latest);
+  latestRef.current = latest;
   const refreshRef = useRef(onRefresh);
   refreshRef.current = onRefresh;
 
@@ -139,7 +157,9 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
     },
     canvasEvents.current,
   );
-  const { open: openInViewer, clear: clearViewer0, setSidebarOpen } = viewer;
+  const { open: openInViewer, clear: clearViewer0, setSidebarOpen, setCompare, currentLayout } = viewer;
+  const sourceRef = useRef(viewer.source);
+  sourceRef.current = viewer.source;
 
   // The source shown in the code editor: the open file (editable for editors) or a revision (always read-only).
   const [doc, setDoc] = useState<EditorDoc | null>(null);
@@ -173,12 +193,39 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
   useEffect(() => {
     if (fileId || !files || readOnly) return;
     const first = files[0];
-    if (first) navigate(`/p/${pid}/f/${first.id}`, { replace: true });
+    if (first) navigate(draftPath(pid, first.id, parseChangesParam(location.search)), { replace: true });
     else {
       cur.current = null;
       clearViewer();
     }
   }, [fileId, files, pid, clearViewer, readOnly]);
+
+  // The base of the unpublished changes (the file in the latest revision) is parsed once per (latest revision, path),
+  // not per edit: the viewer only classifies the tables of each new parse against it.
+  const baseCache = useRef<{ key: string; value: ReturnType<typeof loadCompare> } | null>(null);
+  /** Sets (or clears) the comparison of the viewer for the draft file `path`; a failure shows an error and compares nothing. */
+  const prepareChanges = useCallback(
+    async (path: string) => {
+      const base = latestRef.current;
+      if (!changesRef.current || base === null) return setCompare(null);
+      const key = `${pid}:${base}:${path}`;
+      let entry = baseCache.current;
+      if (entry?.key !== key) {
+        const e = { key, value: loadCompare(pid, base, path) };
+        e.value.catch(() => {
+          if (baseCache.current === e) baseCache.current = null;
+        });
+        baseCache.current = entry = e;
+      }
+      try {
+        setCompare(await entry.value);
+      } catch (e) {
+        setCompare(null);
+        setFileError(errorMessage(e));
+      }
+    },
+    [pid, setCompare],
+  );
 
   /** Makes `f` the open file: a saver for its text and layout, then the editor and the canvas. */
   const install = useCallback(
@@ -205,9 +252,10 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
       setSaveState("idle");
       setSaveError(null);
       setDoc({ key: ++docSeq.current, text: f.text });
+      await prepareChanges(f.path);
       await openInViewer(f.text, f.layout, { keepView });
     },
-    [pid, openInViewer],
+    [pid, openInViewer, prepareChanges],
   );
 
   // Opens the file of the URL. Leaving it (another file, another page) flushes its pending layout save.
@@ -232,12 +280,36 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
     };
   }, [pid, fileId, user?.id, install, clearViewer]);
 
-  // A revision of the URL: read-only; `cur` stays null, so nothing is saved.
+  // "Show unpublished changes" switched, or a revision was published: compare the open file again, keeping the view.
+  const changesBase = changesOn ? latest : null;
+  const activePathRef = useRef(activePath);
+  activePathRef.current = activePath;
+  useEffect(() => {
+    const c = cur.current;
+    if (!c) return;
+    let cancelled = false;
+    (async () => {
+      await prepareChanges(activePathRef.current || c.file.path);
+      if (cancelled || cur.current !== c) return;
+      await openInViewer(sourceRef.current, await currentLayout(), { keepView: true });
+    })().catch((e: unknown) => !cancelled && setFileError(errorMessage(e)));
+    return () => {
+      cancelled = true;
+    };
+    // only when the base changes: not on every render of the open file
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [changesBase]);
+
+  // A revision of the URL: read-only; `cur` stays null, so nothing is saved. With `?compare=` the revision's file is
+  // marked against the same file of the base (the previous revision, another one, or the draft).
   const revNumber = revision?.number ?? null;
   const revPath = revision?.path ?? null;
+  const shownRev = useRef("");
   useEffect(() => {
     if (revNumber === null) {
       setRev(null);
+      setRevTexts(null);
+      shownRev.current = "";
       return;
     }
     let cancelled = false;
@@ -247,19 +319,37 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
       const detail = await getRevision(pid, revNumber);
       if (cancelled) return;
       setRev(detail);
+      const target = effectiveTarget(parseCompareParam(location.search), revNumber);
       const path = revPath ?? detail.files[0]?.path ?? null;
       if (path === null) {
         clearViewer();
         return;
       }
       if (revPath === null) {
-        navigate(revisionPath(pid, revNumber, path), { replace: true });
+        navigate(revisionPath(pid, revNumber, path, target), { replace: true });
         return;
       }
-      const f = await getRevisionFile(pid, revNumber, path);
+      const base = target ? baseRef(target, revNumber) : null;
+      // A path only the base has (a removed file) is not in the revision: it is shown empty, all of it as ghosts.
+      const [mine, theirs] = await Promise.all([
+        getRevisionFile(pid, revNumber, path).catch((e: unknown) => {
+          if (base !== null && e instanceof ApiError && e.status === 404) return null;
+          throw e;
+        }),
+        base === null ? null : loadBaseFile(pid, base, path),
+      ]);
       if (cancelled) return;
-      setDoc({ key: `r${revNumber}:${path}`, text: f.text });
-      await openInViewer(f.text, f.layout, { keepView: false });
+      if (!mine && !theirs) throw new ApiError(404, "not_found", "Revision or file not found.");
+      const text = mine?.text ?? "";
+      const baseSchema = theirs ? await parseSchema(theirs.text) : null;
+      if (cancelled) return;
+      setCompare(base === null ? null : { schema: baseSchema, layout: theirs?.layout ?? "" });
+      setRevTexts(base === null ? null : { base: theirs?.text ?? "", next: text });
+      setDoc({ key: `r${revNumber}:${path}`, text });
+      const key = `${revNumber}:${path}`;
+      const keep = shownRev.current === key;
+      shownRev.current = key;
+      await openInViewer(text, mine?.layout ?? "", { keepView: keep });
     })()
       .catch((e: unknown) => {
         if (cancelled) return;
@@ -270,7 +360,11 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
     return () => {
       cancelled = true;
     };
-  }, [pid, revNumber, revPath, user?.id, openInViewer, clearViewer]);
+  }, [pid, revNumber, revPath, compareKey, user?.id, openInViewer, clearViewer, setCompare]);
+
+  // The same comparison as a list of changed files (for the file list and the side panel).
+  const revDiff = useRevisionDiff(pid, compareTarget ? revNumber : null, compareTarget && revNumber !== null ? baseRef(compareTarget, revNumber) : null);
+  const draftDiff = useRevisionDiff(pid, changesOn ? latest : null, changesOn ? "draft" : null, `${project.updated_at}|${project.has_unpublished_changes}|${saveState === "saved"}`);
 
   // A last save as the page goes away (`keepalive` lets the request outlive it); and a warning when leaving with
   // unsaved changes.
@@ -396,23 +490,25 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
   const backToDraft = () => {
     const path = rev?.files.find((f) => f.path === revPath)?.path ?? revPath;
     const file = files?.find((f) => f.path === path);
-    navigate(file ? `/p/${pid}/f/${file.id}` : `/p/${pid}`);
+    navigate(draftPath(pid, file?.id ?? null));
   };
 
   const { schema } = viewer;
+
+  /** A table of the schema that is a ghost of the comparison (removed since the latest revision): it has no source and no threads. */
+  const isGhost = (ti: number) => ti >= (viewer.parsed?.tables.length ?? Infinity);
 
   /** Opens the threads of an anchor of the open file; `compose`: with the "new thread" box. */
   const openAnchor = (a: ThreadAnchor, compose: boolean) => {
     if (activeId === null) return;
     setHistoryOpen(false);
     setProposalsOpen(false);
-    setCompareDraft(null);
     setCpanel({ kind: "thread", anchor: anchorIn(activeId, activePath, a), compose, fromList: false, seq: ++commentSeq.current });
   };
   /** Starts a comment on a table (`column` null) or a column, by schema indices. */
   const startComment = (ti: number, column: number | null) => {
     const t = schema?.tables[ti];
-    if (!t || !mayComment) return;
+    if (!t || !mayComment || isGhost(ti)) return;
     openAnchor({ table: t.id, column: column === null ? null : (t.columns[column]?.name ?? null) }, true);
   };
   const startCommentRef = useRef(startComment);
@@ -423,7 +519,7 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
   canvasEvents.current.onBadge = (a) => openAnchor(a, false);
   canvasEvents.current.onContextMenu = (hit, x, y) => {
     const t = schema?.tables[hit.table];
-    if (!t || !mayComment) return false;
+    if (!t || !mayComment || isGhost(hit.table)) return false;
     const label = tableLabel(t);
     const col = hit.column === null ? undefined : t.columns[hit.column];
     setMenu({
@@ -491,8 +587,7 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
         done(other ? `/p/${pid}/f/${t.file_id}` : location.pathname);
         setHistoryOpen(false);
         setProposalsOpen(false);
-        setCompareDraft(null);
-        setCpanel({ kind: "thread", anchor, compose: false, fromList: false, seq: ++commentSeq.current });
+            setCpanel({ kind: "thread", anchor, compose: false, fromList: false, seq: ++commentSeq.current });
       },
       () => !cancelled && done(location.pathname),
     );
@@ -559,6 +654,19 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
               Editor
             </button>
           )}
+          {!readOnly && latest !== null && (
+            <button
+              aria-pressed={changesOn}
+              title={
+                changesOn
+                  ? `Stop highlighting the changes since revision ${latest}`
+                  : `Highlight what the draft changes since revision ${latest}: new, changed and removed tables`
+              }
+              onClick={() => navigate(`${location.pathname}${changesOn ? "" : "?changes=1"}`, { replace: true })}
+            >
+              Show unpublished changes
+            </button>
+          )}
           {canEdit && !readOnly && (
             <button
               className={project.has_unpublished_changes ? "primary" : undefined}
@@ -581,8 +689,7 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
             onClick={() => {
               setHistoryOpen(false);
               setProposalsOpen(false);
-              setCompareDraft(null);
-              setCpanel((c) => (c?.kind === "list" ? null : { kind: "list" }));
+                        setCpanel((c) => (c?.kind === "list" ? null : { kind: "list" }));
             }}
           >
             Comments{totalOpen(comments.counts) > 0 ? ` (${totalOpen(comments.counts)})` : ""}
@@ -603,8 +710,7 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
             onClick={() => {
               setCpanel(null);
               setHistoryOpen(false);
-              setCompareDraft(null);
-              setProposalsOpen((o) => !o);
+                        setProposalsOpen((o) => !o);
             }}
           >
             Proposals{openProposals > 0 ? <span className="count-badge">{openProposals}</span> : null}
@@ -616,13 +722,22 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
       }
       sidebarTop={
         revision ? (
-          <RevisionFiles projectId={pid} number={revision.number} rev={rev} active={revPath} />
+          <RevisionFiles
+            projectId={pid}
+            number={revision.number}
+            rev={rev}
+            active={revPath}
+            compare={compareTarget}
+            diff={revDiff.files}
+          />
         ) : (
           <FileList
             projectId={pid}
             files={files}
             activeId={activeId}
             canEdit={canEdit}
+            changes={changesOn}
+            diff={changesOn ? draftDiff.files : null}
             onNew={() => setDialog({ kind: "new" })}
             onRename={(file) => setDialog({ kind: "rename", file })}
             onDelete={(file) => setDialog({ kind: "delete", file })}
@@ -660,12 +775,17 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
             projectId={pid}
             refreshKey={historyKey}
             active={revision?.number ?? null}
-            compareWithDraft={compareDraft}
-            onCloseCompare={() => setCompareDraft(null)}
-            onClose={() => {
-              setHistoryOpen(false);
-              setCompareDraft(null);
-            }}
+            compare={compareTarget}
+            onClose={() => setHistoryOpen(false)}
+          />
+        ) : revision && compareTarget && diffPanelOpen ? (
+          <ComparePanel
+            viewing={revision.number}
+            target={compareTarget}
+            path={revPath}
+            texts={revTexts}
+            diff={revDiff}
+            onClose={() => setDiffPanelOpen(false)}
           />
         ) : undefined
       }
@@ -687,16 +807,23 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
                 {rev ? ` — ${rev.message}` : ""}
               </span>
               <button onClick={backToDraft}>Back to draft</button>
-              <button
-                className="plain"
-                onClick={() => {
-                  setProposalsOpen(false);
-                  setHistoryOpen(true);
-                  setCompareDraft(revision.number);
+              <CompareControl
+                projectId={pid}
+                viewing={revision.number}
+                target={compareTarget}
+                onChange={(t) => {
+                  setDiffPanelOpen(true);
+                  navigate(revisionPath(pid, revision.number, revPath, t), { replace: true });
                 }}
-              >
-                Compare with draft
-              </button>
+              />
+              {compareTarget && (
+                <>
+                  <span className="muted">{compareTitle(compareTarget, revision.number)}</span>
+                  <button className="plain" aria-pressed={diffPanelOpen} title="Show the list of changes" onClick={() => setDiffPanelOpen((o) => !o)}>
+                    Changes
+                  </button>
+                </>
+              )}
               {canEdit && (
                 <button className="plain" onClick={() => setDialog({ kind: "restore", number: revision.number })}>
                   Restore this revision
@@ -723,6 +850,9 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
             </div>
           )}
           {!readOnly && files && files.length === 0 && !fileId && <div className="canvas-note">This project has no files{canEdit ? " yet." : "."}</div>}
+          {viewer.marks && (
+            <DiffLegend marks={viewer.marks} theme={env.theme.effective} labels={revision && compareTarget ? legendLabels(compareTarget, revision.number) : undefined} />
+          )}
           {loading && !schema && <div className="canvas-note">Loading…</div>}
         </>
       }
@@ -753,8 +883,7 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
           onConfirm={async () => {
             await restoreRevision(pid, dialog.number);
             await refreshFiles();
-            setCompareDraft(null);
-            onRefresh();
+                    onRefresh();
             navigate(`/p/${pid}`);
           }}
         />
@@ -823,8 +952,31 @@ function StatusText({ project, viewing }: { project: Project; viewing: number | 
   return null;
 }
 
-/** The files of the shown revision (read-only list). */
-function RevisionFiles({ projectId, number, rev, active }: { projectId: string; number: number; rev: RevisionDetail | null; active: string | null }) {
+/** The files of the shown revision (read-only list); while comparing, marked +/~/− and with the files only the base has. */
+function RevisionFiles({
+  projectId,
+  number,
+  rev,
+  active,
+  compare,
+  diff,
+}: {
+  projectId: string;
+  number: number;
+  rev: RevisionDetail | null;
+  active: string | null;
+  compare: CompareTarget | null;
+  diff: DiffFile[] | null;
+}) {
+  const { marks, removed } = markFiles(rev?.files ?? [], compare ? diff : null);
+  const entry = (path: string, mark: FileMark | undefined) => (
+    <li key={path} className={`file${path === active ? " active" : ""}`}>
+      <FileMarkSymbol mark={mark} />
+      <Link to={revisionPath(projectId, number, path, compare)} className="ellipsis" title={mark === "removed" ? `${path} (not in this revision)` : path}>
+        {path}
+      </Link>
+    </li>
+  );
   return (
     <div className="files">
       <div className="files-head">
@@ -834,13 +986,8 @@ function RevisionFiles({ projectId, number, rev, active }: { projectId: string; 
         <div className="list-note">Loading…</div>
       ) : (
         <ul className="plain">
-          {rev.files.map((f) => (
-            <li key={f.path} className={`file${f.path === active ? " active" : ""}`}>
-              <Link to={revisionPath(projectId, number, f.path)} className="ellipsis" title={f.path}>
-                {f.path}
-              </Link>
-            </li>
-          ))}
+          {rev.files.map((f) => entry(f.path, marks.get(f.path)))}
+          {removed.map((p) => entry(p, "removed"))}
         </ul>
       )}
     </div>

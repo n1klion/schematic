@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isPlainClick, matchRoute, parseProposalsParam, parseThreadParam, proposalPath, proposalsListPath, revisionPath } from "./router";
+import { compareParam, draftPath, isPlainClick, matchRoute, parseChangesParam, parseCompareParam, parseProposalsParam, parseThreadParam, proposalPath, proposalsListPath, revisionPath } from "./router";
 
 describe("matchRoute", () => {
   it("matches the static routes", () => {
@@ -86,5 +86,38 @@ describe("parseThreadParam", () => {
     expect(parseThreadParam("?file=abc")).toBeNull();
     expect(parseThreadParam("?thread=<script>")).toBeNull();
     expect(parseThreadParam("?thread=abc")).toBeNull();
+  });
+});
+
+describe("compare params", () => {
+  it("parses ?compare=", () => {
+    expect(parseCompareParam("?compare=prev")).toEqual({ kind: "previous" });
+    expect(parseCompareParam("?compare=draft")).toEqual({ kind: "draft" });
+    expect(parseCompareParam("?x=1&compare=7")).toEqual({ kind: "revision", number: 7 });
+    for (const q of ["", "?compare=", "?compare=0", "?compare=-1", "?compare=1.5", "?compare=x", "?compare=1234567890", "?compare=PREV"]) {
+      expect(parseCompareParam(q)).toBeNull();
+    }
+  });
+
+  it("round-trips through the revision path", () => {
+    for (const t of [{ kind: "previous" }, { kind: "draft" }, { kind: "revision", number: 2 }] as const) {
+      const url = revisionPath("abc", 5, "a/b.schm", t);
+      const [path, query] = url.split("?");
+      expect(matchRoute(path!)).toMatchObject({ name: "revision", number: 5, path: "a/b.schm" });
+      expect(parseCompareParam(`?${query}`)).toEqual(t);
+      expect(query).toBe(`compare=${compareParam(t)}`);
+    }
+    expect(revisionPath("abc", 5)).toBe("/p/abc/r/5");
+    expect(revisionPath("abc", 5, null, null)).toBe("/p/abc/r/5");
+  });
+
+  it("parses ?changes=1 and builds draft paths", () => {
+    expect(parseChangesParam("?changes=1")).toBe(true);
+    expect(parseChangesParam("?panel=proposals&changes=1")).toBe(true);
+    for (const q of ["", "?changes=0", "?changes=", "?changes=true"]) expect(parseChangesParam(q)).toBe(false);
+    expect(draftPath("abc", null)).toBe("/p/abc");
+    expect(draftPath("abc", "f1")).toBe("/p/abc/f/f1");
+    expect(draftPath("abc", "f1", true)).toBe("/p/abc/f/f1?changes=1");
+    expect(matchRoute("/p/abc/f/f1")).toEqual({ name: "project", projectId: "abc", fileId: "f1" });
   });
 });
