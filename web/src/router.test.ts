@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isPlainClick, matchRoute, parseThreadParam, revisionPath } from "./router";
+import { isPlainClick, matchRoute, parseProposalsParam, parseThreadParam, proposalPath, proposalsListPath, revisionPath } from "./router";
 
 describe("matchRoute", () => {
   it("matches the static routes", () => {
@@ -30,6 +30,25 @@ describe("matchRoute", () => {
     for (const path of [null, "schema.schm", "billing/tables.schm"]) {
       expect(matchRoute(revisionPath("abc", 7, path))).toEqual({ name: "revision", projectId: "abc", number: 7, path });
     }
+  });
+
+  it("matches proposals, optionally with a file path", () => {
+    expect(matchRoute("/p/abc/proposals/4")).toEqual({ name: "proposal", projectId: "abc", number: 4, path: null });
+    expect(matchRoute("/p/abc/proposals/4/f/billing%2Ftables.schm")).toEqual({ name: "proposal", projectId: "abc", number: 4, path: "billing/tables.schm" });
+    expect(matchRoute("/p/abc/proposals/4/f/billing/tables.schm")).toMatchObject({ path: "billing/tables.schm" });
+    for (const p of ["/p/abc/proposals", "/p/abc/proposals/0", "/p/abc/proposals/x", "/p/abc/proposals/4/f", "/p/abc/proposals/4/x/y", "/p/abc/proposals/4/5"]) {
+      expect(matchRoute(p)).toEqual({ name: "notFound" });
+    }
+    for (const path of [null, "schema.schm", "a b/tables.schm"]) {
+      expect(matchRoute(proposalPath("abc", 7, path))).toEqual({ name: "proposal", projectId: "abc", number: 7, path });
+    }
+  });
+
+  it("reads the proposals panel param", () => {
+    expect(parseProposalsParam("?panel=proposals")).toBe(true);
+    expect(parseProposalsParam("?panel=x")).toBe(false);
+    expect(parseProposalsParam("")).toBe(false);
+    expect(proposalsListPath("abc")).toBe("/p/abc?panel=proposals");
   });
 
   it("extracts the share token and decodes it", () => {

@@ -7,12 +7,23 @@ import { measureTables } from "../render/scene";
 import { dark, light } from "../render/theme";
 import { bench } from "../canvas/bench";
 import { buildSearchIndex } from "../ui/searchIndex";
+import { type Highlights, type MarkCounts, classifyTables, countMarks, removedIds } from "../render/highlights";
+import { placeGhosts, withGhosts } from "./ghosts";
 
 // One worker per tab; it lives as long as the page.
 const worker = new SchemaWorker();
 
 /** Formats schema text in the worker; rejects when the text has syntax errors. */
 export const formatSchema = (text: string) => worker.call("format", { text }).then((r) => r.text);
+
+/** Parses `text` in the worker without disturbing the schema being shown (the base of a proposal). */
+export const parseSchema = async (text: string): Promise<Schema> => parseModel((await worker.call("parse", { text })).modelJson).schema;
+
+/** What a proposal's file is compared with: the base version's model and layout. A null schema: the file is new. */
+export interface Compare {
+  schema: Schema | null;
+  layout: string;
+}
 
 const themes = { light, dark };
 /** Width of the inspector column, CSS px (keep in sync with styles.css). */
@@ -47,6 +58,13 @@ export function useViewer(effective: "light" | "dark", onLayout?: (layoutJson: s
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const viewRef = useRef<View | null>(null);
   const [schema, setSchema] = useState<Schema | null>(null);
+  /** The schema as parsed from the text; `schema` is that plus the ghost tables of a comparison. */
+  const [parsed, setParsed] = useState<Schema | null>(null);
+  /** Counts of the marks of the comparison, for the legend; null without one. */
+  const [marks, setMarks] = useState<MarkCounts | null>(null);
+  const compare = useRef<Compare | null>(null);
+  /** The ghost tables of the shown schema: `first` is the index of the first one. */
+  const ghosts = useRef({ first: 0, ids: [] as string[], layout: "", count: 0 });
   /** The text `schema` was parsed from. */
   const [source, setSource] = useState("");
   const schemaRef = useRef<Schema | null>(null);
@@ -114,7 +132,31 @@ export function useViewer(effective: "light" | "dark", onLayout?: (layoutJson: s
   }, [effective]);
 
   /** Shows a placed diagram on the canvas. */
-  const showPlaced = useCallback((schema: Schema, placed: Placed) => {
+  const showPlaced = useCallback((schema: Schema, placed0: Placed) => {
+    let placed = placed0;
+    const g = ghosts.current;
+    if (g.count > 0 && placed.diagram === "") {
+      // The ghosts (tables the compared version removed) belong to the main diagram only.
+      const idx = Uint32Array.from({ length: g.count }, (_, i) => g.first + i);
+      const gs = new Float64Array(g.count * 2);
+      idx.forEach((t, i) => {
+        gs[i * 2] = sizes.current[t * 2]!;
+        gs[i * 2 + 1] = sizes.current[t * 2 + 1]!;
+      });
+      const shownSizes = new Float64Array(placed.tables.length * 2);
+      placed.tables.forEach((t, i) => {
+        shownSizes[i * 2] = sizes.current[t * 2]!;
+        shownSizes[i * 2 + 1] = sizes.current[t * 2 + 1]!;
+      });
+      const at = placeGhosts(g.ids, gs, g.layout, placed.positions, shownSizes);
+      const tables = new Uint32Array(placed.tables.length + g.count);
+      tables.set(placed.tables);
+      tables.set(idx, placed.tables.length);
+      const positions = new Float64Array(placed.positions.length + at.length);
+      positions.set(placed.positions);
+      positions.set(at, placed.positions.length);
+      placed = { diagram: placed.diagram, tables, positions };
+    }
     layout.current.diagram = placed.diagram;
     tablesRef.current = placed.tables;
     slotOf.current = new Map(Array.from(placed.tables, (t, s) => [t, s]));
@@ -151,12 +193,26 @@ export function useViewer(effective: "light" | "dark", onLayout?: (layoutJson: s
         const { modelJson, timings: wt } = await worker.call("load", { text });
         if (seq !== openSeq.current) return false;
         const t2 = performance.now();
-        const { schema, json } = parseModel(modelJson);
+        const { schema: schema0, json } = parseModel(modelJson);
         const view = viewRef.current;
         if (!view) return false;
+        // A comparison (the review of a proposal): mark the tables, and add the removed ones as ghosts.
+        let schema = schema0;
+        const cmp = compare.current;
+        let highlights: Highlights | null = null;
+        ghosts.current = { first: schema0.tables.length, ids: [], layout: "", count: 0 };
+        if (cmp) {
+          highlights = classifyTables(cmp.schema, schema0);
+          if (cmp.schema) {
+            const merged = withGhosts(schema0, cmp.schema, removedIds(cmp.schema, highlights));
+            schema = merged.schema;
+            ghosts.current = { first: merged.first, ids: merged.ids, layout: cmp.layout, count: merged.ids.length };
+          }
+        }
+        view.highlights = highlights;
         sizes.current = measureTables(schema, view.atlas);
         const t3 = performance.now();
-        const placed = await worker.call("place", { layout: layoutJson, diagram: layout.current.diagram, sizes: sizes.current });
+        const placed = await worker.call("place", { layout: layoutJson, diagram: layout.current.diagram, sizes: sizes.current.subarray(0, schema0.tables.length * 2) });
         if (seq !== openSeq.current) return false;
         const t4 = performance.now();
         showPlaced(schema, placed);
@@ -172,6 +228,8 @@ export function useViewer(effective: "light" | "dark", onLayout?: (layoutJson: s
         }
         const t5 = performance.now();
         setSchema(schema);
+        setParsed(schema0);
+        setMarks(highlights ? countMarks(highlights) : null);
         setSource(text);
         setTimings({ ...opts?.timings, ...wt, json, load: t2 - t1, measure: t3 - t2 - json, place: t4 - t3, scene: t5 - t4 });
         setError(null);
@@ -189,6 +247,8 @@ export function useViewer(effective: "light" | "dark", onLayout?: (layoutJson: s
     openSeq.current++;
     layout.current = { json: "", diagram: "", pending: Promise.resolve() };
     setSchema(null);
+    setParsed(null);
+    setMarks(null);
     setSource("");
     setSelected([]);
     setSelRef(null);
@@ -201,6 +261,11 @@ export function useViewer(effective: "light" | "dark", onLayout?: (layoutJson: s
     return l.json;
   }, []);
 
+  /** Compares the next opened text with a base version (or with nothing); undefined/null: no comparison. */
+  const setCompare = useCallback((c: Compare | null) => {
+    compare.current = c;
+  }, []);
+
   const index = useMemo(() => (schema ? buildSearchIndex(schema) : null), [schema]);
   const available = useMemo(() => new Set(tables), [tables]);
 
@@ -211,7 +276,7 @@ export function useViewer(effective: "light" | "dark", onLayout?: (layoutJson: s
       const seq = ++switchSeq.current;
       try {
         await l.pending;
-        const placed = await worker.call("place", { layout: l.json, diagram: next, sizes: sizes.current });
+        const placed = await worker.call("place", { layout: l.json, diagram: next, sizes: sizes.current.subarray(0, ghosts.current.first * 2) });
         if (seq === switchSeq.current && l === layout.current) showPlaced(schema, placed);
       } catch (e) {
         setError((e as Error).message);
@@ -260,6 +325,9 @@ export function useViewer(effective: "light" | "dark", onLayout?: (layoutJson: s
   return {
     canvasRef,
     schema,
+    parsed,
+    marks,
+    setCompare,
     source,
     timings,
     error,

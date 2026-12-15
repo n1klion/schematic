@@ -9,6 +9,7 @@ export type Route =
   | { name: "tokens" }
   | { name: "project"; projectId: string; fileId: string | null }
   | { name: "revision"; projectId: string; number: number; path: string | null }
+  | { name: "proposal"; projectId: string; number: number; path: string | null }
   | { name: "share"; token: string }
   | { name: "notFound" };
 
@@ -31,11 +32,13 @@ export function matchRoute(pathname: string): Route {
   if (a === "p" && b) {
     if (seg.length === 2) return { name: "project", projectId: b, fileId: null };
     if (seg.length === 4 && c === "f" && d) return { name: "project", projectId: b, fileId: d };
-    if (c === "r" && d && /^[1-9]\d{0,8}$/.test(d)) {
-      // `/p/:id/r/:n` or `/p/:id/r/:n/f/<path>`; the path may be one encoded segment or several.
-      if (seg.length === 4) return { name: "revision", projectId: b, number: Number(d), path: null };
+    // `/p/:id/r/:n` or `/p/:id/r/:n/f/<path>`, and the same under `/p/:id/proposals/:n`; the path may be one
+    // encoded segment or several.
+    const name = c === "r" ? "revision" : c === "proposals" ? "proposal" : null;
+    if (name && d && /^[1-9]\d{0,8}$/.test(d)) {
+      if (seg.length === 4) return { name, projectId: b, number: Number(d), path: null };
       if (seg.length >= 6 && seg[4] === "f") {
-        return { name: "revision", projectId: b, number: Number(d), path: seg.slice(5).join("/") };
+        return { name, projectId: b, number: Number(d), path: seg.slice(5).join("/") };
       }
     }
   }
@@ -65,6 +68,9 @@ export function parseThreadParam(search: string): string | null {
   const v = new URLSearchParams(search).get("thread");
   return v !== null && /^[0-9a-fA-F-]{8,64}$/.test(v) ? v.toLowerCase() : null;
 }
+
+/** True for `?panel=proposals`: the link back from a proposal review opens the proposals panel. */
+export const parseProposalsParam = (search: string): boolean => new URLSearchParams(search).get("panel") === "proposals";
 
 /** The current `?thread=` of the address bar; re-renders on navigation. */
 export function useThreadParam(): string | null {
@@ -103,3 +109,12 @@ export function revisionPath(projectId: string, number: number, path?: string | 
   const base = `/p/${encodeURIComponent(projectId)}/r/${number}`;
   return path ? `${base}/f/${encodeURIComponent(path)}` : base;
 }
+
+/** The URL of a proposal review (optionally of one of its files) that `matchRoute` understands. */
+export function proposalPath(projectId: string, number: number, path?: string | null): string {
+  const base = `/p/${encodeURIComponent(projectId)}/proposals/${number}`;
+  return path ? `${base}/f/${encodeURIComponent(path)}` : base;
+}
+
+/** The project page with the proposals panel open. */
+export const proposalsListPath = (projectId: string): string => `/p/${encodeURIComponent(projectId)}?panel=proposals`;

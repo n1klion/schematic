@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { type Revision, listRevisions } from "../api/projects";
-import { Link, revisionPath } from "../router";
+import { Link, proposalPath, revisionPath } from "../router";
 import { RevisionDiff } from "./DiffView";
 import { formatSummary } from "./revisions";
 import { relativeTime } from "./time";
@@ -95,6 +95,11 @@ export function HistoryPanel({ projectId, refreshKey, active, compareWithDraft, 
                 <AuthorName person={r.created_by?.name} agent={r.agent} /> · {relativeTime(r.created_at)}
               </span>
             </Link>
+            {r.proposal && (
+              <Link to={proposalPath(projectId, r.proposal.number)} className="rev-proposal muted" title={r.proposal.title}>
+                from proposal #{r.proposal.number}
+              </Link>
+            )}
             <button className="link muted" aria-expanded={expanded.has(r.number)} onClick={() => toggle(r.number)}>
               {expanded.has(r.number) ? "Hide changes" : "Changes"}
             </button>

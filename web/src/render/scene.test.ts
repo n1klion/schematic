@@ -12,6 +12,7 @@ import {
   LINE_FROM_MANY,
   LINE_TO_ONE,
   LABEL_WORDS,
+  MARK_TINT,
   LINE_WORDS,
   NO_SLOT,
   RECT_WORDS,
@@ -21,7 +22,8 @@ import {
   buildScene,
   measureTables,
 } from "./scene";
-import { light, rgba } from "./theme";
+import type { Highlights } from "./highlights";
+import { dark, light, rgba } from "./theme";
 
 /** Monospace fake: every glyph advances `SDF_SIZE / 2` (half an em) and has a 1x1 atlas rect. */
 const atlas: GlyphSource = {
@@ -198,6 +200,61 @@ describe("far level of detail", () => {
     }
     // The short title can grow far beyond 1x; the truncated one cannot.
     expect(sc.labels.f32[10]).toBeGreaterThan(5);
+  });
+});
+
+describe("highlights", () => {
+  const sizes = measureTables(small, atlas);
+  const all = new Uint32Array([0, 1, 2]);
+  const plain = buildScene(small, all, sizes, atlas, light);
+  const marks: Highlights = new Map([
+    ["a", { mark: "modified", columns: new Map([["name", "changed" as const]]), removedColumns: [] }],
+    ["b", { mark: "added", columns: new Map(), removedColumns: [] }],
+    ["c", { mark: "removed", columns: new Map(), removedColumns: [] }],
+  ]);
+  const marked = buildScene(small, all, sizes, atlas, light, marks);
+  const u32 = (sc: typeof plain, r: number, w: number) => sc.rects.u32[r * RECT_WORDS + w]!;
+
+  it("changes nothing without highlights", () => {
+    const same = buildScene(small, all, sizes, atlas, light, new Map());
+    expect(Array.from(same.rects.u32.subarray(0, same.rects.count * RECT_WORDS))).toEqual(Array.from(plain.rects.u32.subarray(0, plain.rects.count * RECT_WORDS)));
+    expect(same.glyphs.count).toBe(plain.glyphs.count);
+  });
+
+  it("outlines and tints marked cards and tints them at far zoom with the mark color", () => {
+    // Slot 0 is "a": modified; its first rect is the card.
+    expect(u32(marked, 0, 5)).toBe(rgba(light.diff.modified));
+    expect(u32(marked, 0, 4)).not.toBe(rgba(light.card));
+    expect(u32(marked, 0, 8) & 0xffffff).toBe(rgba(light.diff.modified) & 0xffffff);
+    expect(u32(marked, 0, 8) >>> 24).toBe(Math.round(MARK_TINT * 255));
+    const bStart = marked.rectStart[1]!;
+    expect(u32(marked, bStart, 5)).toBe(rgba(light.diff.added));
+    expect(u32(marked, marked.rectStart[2]!, 5)).toBe(rgba(light.diff.removed));
+  });
+
+  it("adds a band and an edge for a changed column and a tag glyph per marked header", () => {
+    expect(marked.rectStart[1]! - marked.rectStart[0]!).toBe(3 + 2);
+    expect(marked.rectStart[2]! - marked.rectStart[1]!).toBe(3);
+    const band = marked.rectStart[0]! + 3;
+    expect(u32(marked, band, 4) & 0xffffff).toBe(rgba(light.diff.modified) & 0xffffff);
+    expect(marked.rects.f32[band * RECT_WORDS + 1]).toBe(HEADER + ROW); // the second row, "name"
+    expect(marked.glyphs.count - plain.glyphs.count).toBe("changed".length + "new".length + "removed".length);
+  });
+
+  it("dims the rows of a removed table and keeps slot ranges consistent", () => {
+    for (let s = 0; s < 3; s++) expect(marked.rectStart[s + 1]!).toBeGreaterThanOrEqual(marked.rectStart[s]!);
+    expect(marked.rectStart[3]).toBe(marked.rects.count);
+    const muted = rgba(light.muted);
+    const start = marked.glyphStart[2]!;
+    const colors = new Set<number>();
+    for (let g = start; g < marked.glyphStart[3]!; g++) colors.add(marked.glyphs.u32[g * GLYPH_WORDS + 5]!);
+    expect(colors.has(muted)).toBe(true);
+    expect(colors.has(rgba(light.text))).toBe(false);
+  });
+
+  it("uses the dark theme colors", () => {
+    const sc = buildScene(small, all, sizes, atlas, dark, marks);
+    expect(u32(sc, 0, 5)).toBe(rgba(dark.diff.modified));
   });
 });
 

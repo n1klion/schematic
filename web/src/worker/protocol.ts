@@ -9,6 +9,11 @@ export interface Requests {
     args: { text: string };
     result: { modelJson: string; timings: Record<string, number> };
   };
+  /** Parse a schema without replacing the one `load` made (the base of a proposal): only the model. */
+  parse: {
+    args: { text: string };
+    result: { modelJson: string };
+  };
   /** Tables of a diagram (the main one if `diagram` is unknown) and their positions from a stored layout; tables
    * without a stored position are placed automatically. `sizes`: `[w, h]` per schema table. */
   place: {

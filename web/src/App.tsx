@@ -37,6 +37,16 @@ export function App() {
           env={env}
         />
       );
+    case "proposal":
+      return (
+        <ProjectPage
+          projectId={route.projectId}
+          fileId={null}
+          revision={null}
+          proposal={{ number: route.number, path: route.path }}
+          env={env}
+        />
+      );
     case "share":
       return <SharePage token={route.token} env={env} />;
     case "notFound":

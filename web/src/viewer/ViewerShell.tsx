@@ -21,6 +21,8 @@ interface Props {
   onComment?: (table: number, column: number | null) => void;
   /** Overlays on the canvas (banners, empty states). */
   overlay?: ReactNode;
+  /** Extra class of the layout (a wider right column for the proposal review). */
+  className?: string;
   /** Modals and other siblings of the layout. */
   children?: ReactNode;
 }
@@ -34,7 +36,7 @@ const storedWidth = () => {
 };
 
 /** The viewer layout: header | sidebar | [editor | canvas] | inspector. */
-export function ViewerShell({ viewer: v, header, sidebarTop, sidebarBottom, panel, editor, editorOpen, onComment, overlay, children }: Props) {
+export function ViewerShell({ viewer: v, header, sidebarTop, sidebarBottom, panel, editor, editorOpen, onComment, overlay, className, children }: Props) {
   const [width, setWidth] = useState(storedWidth);
   const work = useRef<HTMLDivElement>(null);
   const drag = (e: PointerEvent<HTMLDivElement>) => {
@@ -56,9 +58,9 @@ export function ViewerShell({ viewer: v, header, sidebarTop, sidebarBottom, pane
     el.addEventListener("pointerup", up);
     el.addEventListener("pointercancel", up);
   };
-  const classes = ["app", v.sidebarOpen ? "" : "sidebar-closed", v.inspectorOpen || panel ? "inspector-open" : ""];
+  const classes = ["app", v.sidebarOpen ? "" : "sidebar-closed", v.inspectorOpen || panel ? "inspector-open" : "", className ?? ""];
   return (
-    <div className={classes.join(" ").trim()}>
+    <div className={classes.filter(Boolean).join(" ")}>
       <header>
         <button className="icon" onClick={() => v.setSidebarOpen(!v.sidebarOpen)} title="Toggle sidebar" aria-pressed={v.sidebarOpen}>
           ☰

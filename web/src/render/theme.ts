@@ -12,6 +12,8 @@ export interface Theme {
   text: string;
   muted: string;
   group: string;
+  /** Visual diff of a proposal: added, modified and removed tables. */
+  diff: { added: string; modified: string; removed: string };
   /** Relationship line colors. */
   line: { reference: string; embedding: string; lineage: string; crossDatabase: string };
   header: Record<string, string>;
@@ -28,6 +30,7 @@ export const light: Theme = {
   text: "#1f2328",
   muted: "#6e7781",
   group: "#6e7781",
+  diff: { added: "#1a9a47", modified: "#d08a00", removed: "#d1242f" },
   line: { reference: "#8b949e", embedding: "#5f9e78", lineage: "#8a5cc4", crossDatabase: "#d97706" },
   header: {
     postgres: "#336791",
@@ -51,6 +54,7 @@ export const dark: Theme = {
   text: "#e6e8eb",
   muted: "#9aa1ab",
   group: "#9aa1ab",
+  diff: { added: "#3fb950", modified: "#e3a81c", removed: "#f85149" },
   line: { reference: "#8b949e", embedding: "#6fbf8f", lineage: "#a98be0", crossDatabase: "#f0a030" },
   header: light.header,
 };

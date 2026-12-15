@@ -3,6 +3,7 @@
 
 import type { Endpoint, Schema, Table } from "../model";
 import { type GlyphSource, SDF_SIZE, type Weight, measureText } from "./glyphs";
+import type { Highlights } from "./highlights";
 import { type Theme, rgba } from "./theme";
 
 export const HEADER = 30;
@@ -265,13 +266,38 @@ function withAlpha(color: number, alpha: number): number {
   return ((color & 0x00ffffff) | (Math.round(alpha * 255) << 24)) >>> 0;
 }
 
+/** `a` moved towards `b` by `t` (0..1), opaque. */
+export function mixColor(a: number, b: number, t: number): number {
+  const ch = (shift: number) => Math.round(((a >>> shift) & 255) * (1 - t) + ((b >>> shift) & 255) * t);
+  return (ch(0) | (ch(8) << 8) | (ch(16) << 16) | (255 << 24)) >>> 0;
+}
+
+/** Share of the mark color mixed into a marked card, and into its far-zoom tint. */
+export const MARK_FILL = 0.14;
+export const MARK_TINT = 0.5;
+/** Opacity of the row band of an added or changed column. */
+const COLUMN_BAND = 0.3;
+const MARK_TEXT: Record<string, string> = { added: "new", modified: "changed", removed: "removed" };
+
 export function headerColor(schema: Schema, t: Table, theme: Theme): number {
   if (t.color) return rgba(t.color);
   const engine = schema.databases[t.database]?.engine ?? "postgres";
   return rgba(theme.header[t.kind === "table" || t.kind === "collection" ? engine : t.kind]);
 }
 
-export function buildScene(schema: Schema, tables: Uint32Array, allSizes: Float64Array, atlas: GlyphSource, theme: Theme): Scene {
+/**
+ * `highlights` (visual diff, by table id) marks tables: the card is tinted and outlined in the mark's color, a tag
+ * ("new", "changed", "removed") sits in the header, changed columns get a colored row band, and the far-zoom tint
+ * uses the mark color. Removed tables are drawn dimmed. Unmarked tables are drawn as usual.
+ */
+export function buildScene(
+  schema: Schema,
+  tables: Uint32Array,
+  allSizes: Float64Array,
+  atlas: GlyphSource,
+  theme: Theme,
+  highlights?: Highlights | null,
+): Scene {
   let chars = 0;
   for (const ti of tables) {
     const t = schema.tables[ti]!;
@@ -304,17 +330,41 @@ export function buildScene(schema: Schema, tables: Uint32Array, allSizes: Float6
     glyphStart[s] = b.glyphs.count;
     labelStart[s] = b.labels.count;
 
-    const head = headerColor(schema, t, theme);
-    b.rect(0, 0, w, h, card, border, RADIUS, s, withAlpha(head, FAR_TINT));
+    const mark = highlights?.get(t.id);
+    let head = headerColor(schema, t, theme);
+    let fill = card;
+    let stroke = border;
+    let tint = withAlpha(head, FAR_TINT);
+    let rowName = nameColor;
+    if (mark) {
+      const mc = rgba(theme.diff[mark.mark]);
+      fill = mixColor(card, mc, MARK_FILL);
+      stroke = mc;
+      tint = withAlpha(mc, MARK_TINT);
+      if (mark.mark === "removed") {
+        head = mixColor(head, mc, 0.6);
+        rowName = typeColor;
+      }
+    }
+    b.rect(0, 0, w, h, fill, stroke, RADIUS, s, tint);
     b.rect(0, 0, w, HEADER, head, none, RADIUS, s);
     b.rect(0, HEADER / 2, w, HEADER / 2, head, none, 0, s);
 
     const kind = KIND_LABEL[t.kind];
     let titleMax = w - 2 * PAD;
+    let right = w - PAD;
     if (kind) {
       const kw = measureText(atlas, kind, KIND_PX, 0);
-      b.text(kind, w - PAD - kw, 19, KIND_PX, 0, kindColor, s);
+      right -= kw;
+      b.text(kind, right, 19, KIND_PX, 0, kindColor, s);
       titleMax -= kw + PAD;
+      right -= PAD;
+    }
+    if (mark) {
+      const tag = MARK_TEXT[mark.mark]!;
+      const tw = measureText(atlas, tag, KIND_PX, 1);
+      b.text(tag, right - tw, 19, KIND_PX, 1, titleColor, s);
+      titleMax -= tw + PAD;
     }
     b.text(b.fit(localName(t), titleMax, TITLE_PX, 1), PAD, 20, TITLE_PX, 1, titleColor, s);
 
@@ -326,11 +376,18 @@ export function buildScene(schema: Schema, tables: Uint32Array, allSizes: Float6
 
     t.columns.forEach((c, i) => {
       const y = HEADER + i * ROW + 14;
+      const cm = mark?.columns.get(c.name);
+      if (cm) {
+        // An added or changed column: a colored band over the row with a solid edge on the left.
+        const cc = cm === "added" ? theme.diff.added : theme.diff.modified;
+        b.rect(1, HEADER + i * ROW, w - 2, ROW, rgba(cc, COLUMN_BAND), none, 0, s);
+        b.rect(1, HEADER + i * ROW, 3, ROW, rgba(cc), none, 0, s);
+      }
       const weight: Weight = c.pk ? 1 : 0;
       const nameFull = measureText(atlas, c.name, ROW_PX, weight);
       const name = b.fit(c.name, Math.min(nameFull, (w - 2 * PAD) * 0.6) + 0.5, ROW_PX, weight, nameFull);
       const nameW = b.fitted;
-      b.text(name, PAD, y, ROW_PX, weight, nameColor, s);
+      b.text(name, PAD, y, ROW_PX, weight, rowName, s);
       const ty = b.fit(c.ty.text, w - 2 * PAD - nameW - 12, ROW_PX, 0);
       b.text(ty, w - PAD - b.fitted, y, ROW_PX, 0, typeColor, s);
     });

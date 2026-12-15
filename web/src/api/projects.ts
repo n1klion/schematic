@@ -92,6 +92,8 @@ export interface Revision {
   created_by: { id: string; name: string } | null;
   /** Set when it was published with an API token (`created_by` is then the token's user). */
   agent: AgentRef | null;
+  /** Set when the revision was created by applying a proposal. */
+  proposal: { number: number; title: string } | null;
   created_at: string;
   summary: RevisionSummary;
 }

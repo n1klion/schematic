@@ -8,6 +8,8 @@ export class ApiError extends Error {
     message: string,
     /** For a stale `base_version` (409): the file's current version. */
     readonly currentVersion?: number,
+    /** For applying a proposal over draft changes (409): the files that conflict. */
+    readonly conflicts?: { path: string; reason: string }[],
   ) {
     super(message);
     this.name = "ApiError";
@@ -44,11 +46,16 @@ export async function api<T>(method: string, path: string, body?: unknown, opts?
     data = undefined;
   }
   if (!res.ok) {
-    const e = (data as { error?: { code?: unknown; message?: unknown; current_version?: unknown } } | undefined)?.error;
+    const e = (data as { error?: { code?: unknown; message?: unknown; current_version?: unknown; conflicts?: unknown } } | undefined)?.error;
     const code = typeof e?.code === "string" ? e.code : "unknown";
     const message = typeof e?.message === "string" ? e.message : res.statusText || `HTTP ${res.status}`;
     const current = typeof e?.current_version === "number" ? e.current_version : undefined;
-    throw new ApiError(res.status, code, message, current);
+    const conflicts = Array.isArray(e?.conflicts)
+      ? (e.conflicts as { path?: unknown; reason?: unknown }[]).flatMap((c) =>
+          typeof c.path === "string" ? [{ path: c.path, reason: typeof c.reason === "string" ? c.reason : "" }] : [],
+        )
+      : undefined;
+    throw new ApiError(res.status, code, message, current, conflicts);
   }
   return data as T;
 }

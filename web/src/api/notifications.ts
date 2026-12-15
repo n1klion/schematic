@@ -3,7 +3,7 @@
 import type { AgentRef } from "./agent";
 import { api } from "./client";
 
-export type NotificationKind = "thread_created" | "reply" | "thread_resolved" | "revision_published";
+export type NotificationKind = "thread_created" | "reply" | "thread_resolved" | "revision_published" | "proposal_created" | "proposal_applied" | "proposal_rejected";
 
 export interface Notification {
   id: string;
@@ -12,6 +12,8 @@ export interface Notification {
   thread_id: string | null;
   comment_id: string | null;
   revision_number: number | null;
+  /** Set for the proposal kinds (`excerpt` is then the proposal title). */
+  proposal_number: number | null;
   /** The thread's current anchor; null for revisions. */
   anchor: { table: string; column: string | null } | null;
   /** Null once the user is deleted. */

@@ -3,6 +3,7 @@ import { ApiError } from "../api/client";
 import { type Project, getProject } from "../api/projects";
 import { AuthModal } from "../ui/AuthMenu";
 import type { Env } from "../ui/env";
+import { ProposalReview } from "../proposals/ProposalReview";
 import { PageShell } from "./PageShell";
 import { ProjectView } from "./ProjectView";
 
@@ -11,11 +12,13 @@ interface Props {
   fileId: string | null;
   /** A published revision opened read-only (`/p/:id/r/:n`), instead of the draft. */
   revision: { number: number; path: string | null } | null;
+  /** A proposal under review (`/p/:id/proposals/:n`): the project page shows the review instead of the draft. */
+  proposal?: { number: number; path: string | null } | null;
   env: Env;
 }
 
 /** `/p/:projectId[/f/:fileId]`: loads the project (and its role) and shows the viewer. */
-export function ProjectPage({ projectId, fileId, revision, env }: Props) {
+export function ProjectPage({ projectId, fileId, revision, proposal = null, env }: Props) {
   const { ready, user } = env.auth;
   const [project, setProject] = useState<Project | null>(null);
   const [state, setState] = useState<"loading" | "ok" | "missing" | "error">("loading");
@@ -49,6 +52,18 @@ export function ProjectPage({ projectId, fileId, revision, env }: Props) {
   }, [projectId, ready, user?.id, tick]);
 
   if (project && project.id === projectId && state === "ok") {
+    if (proposal) {
+      return (
+        <ProposalReview
+          key={`${projectId}:${proposal.number}`}
+          project={project}
+          number={proposal.number}
+          path={proposal.path}
+          env={env}
+          onRefresh={() => setTick((n) => n + 1)}
+        />
+      );
+    }
     return (
       <ProjectView
         key={projectId}

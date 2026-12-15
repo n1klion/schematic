@@ -17,6 +17,14 @@ export function createHandlers(): Handlers {
       const t2 = performance.now();
       return { modelJson, timings: { parse: t1 - t0, model: t2 - t1 } };
     },
+    parse({ text }) {
+      const other = new Document(text);
+      try {
+        return { modelJson: other.modelJson() };
+      } finally {
+        other.free();
+      }
+    },
     place({ layout, diagram, sizes }) {
       if (!doc) throw new Error("no schema loaded");
       const name = doc.diagramTables(diagram) !== undefined ? diagram : "";

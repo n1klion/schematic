@@ -94,7 +94,8 @@ export function useEditorPane({ viewer, theme, doc, readOnly, onEdit, onSave, co
   useEffect(() => () => clearTimeout(preview.current.timer), []);
 
   // The model of the shown text goes to the editor (anchors, diagnostics, completion).
-  const { schema, source } = viewer;
+  // The parsed text itself: the schema shown on the canvas may carry extra tables (removed ones of a proposal).
+  const { parsed: schema, source } = viewer;
   useEffect(() => {
     if (!ready || !schema) return;
     handle.current?.setParsed(schema, source);

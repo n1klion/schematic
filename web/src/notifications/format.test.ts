@@ -9,6 +9,7 @@ const base: Notification = {
   thread_id: "t1",
   comment_id: "c1",
   revision_number: null,
+  proposal_number: null,
   anchor: { table: "shop.orders", column: "status" },
   actor: { id: "u1", name: "Bob" },
   agent: null,
@@ -40,6 +41,14 @@ describe("notificationVerb", () => {
     expect(notificationDetail(base)).toBe("Why nullable?");
   });
 
+  it("describes proposal kinds with number and title", () => {
+    const n: Notification = { ...base, kind: "proposal_created", thread_id: null, comment_id: null, anchor: null, proposal_number: 7, excerpt: "Add status" };
+    expect(notificationVerb(n)).toBe("proposed #7 — Add status");
+    expect(notificationVerb({ ...n, kind: "proposal_applied" })).toBe("applied your proposal #7 — Add status");
+    expect(notificationVerb({ ...n, kind: "proposal_rejected", excerpt: "" })).toBe("rejected your proposal #7");
+    expect(notificationDetail(n)).toBe("");
+  });
+
   it("names a deleted actor", () => {
     expect(actorName(base)).toBe("Bob");
     expect(actorName({ ...base, actor: null })).toBe("Someone");
@@ -51,6 +60,11 @@ describe("notificationPath", () => {
   it("opens the thread of comment kinds and the project otherwise", () => {
     expect(notificationPath(base)).toBe("/p/p1?thread=t1");
     expect(notificationPath({ ...base, kind: "revision_published", thread_id: null })).toBe("/p/p1");
+  });
+
+  it("opens the proposal review for proposal kinds", () => {
+    const n: Notification = { ...base, kind: "proposal_applied", thread_id: null, proposal_number: 7 };
+    expect(notificationPath(n)).toBe("/p/p1/proposals/7");
   });
 });
 

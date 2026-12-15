@@ -34,12 +34,15 @@ import { type EditorDoc, useEditorPane } from "../editor/useEditorPane";
 import { FileList } from "../project/FileList";
 import { HistoryPanel } from "../project/HistoryPanel";
 import { PublishModal } from "../project/PublishModal";
+import { ProposalsPanel } from "../proposals/ProposalsPanel";
+import { useOpenCount } from "../proposals/useProposals";
 import { tableLabel } from "../inspector/describe";
 import { type FileSaveState, type FileSaver, createFileSaver } from "../project/fileSaver";
 import { validatePath } from "../project/paths";
 import { ShareDialog } from "../project/ShareDialog";
 import { useRealtime, useRealtimeConnected } from "../realtime/hooks";
-import { Link, navigate, revisionPath, useThreadParam } from "../router";
+import type { ProjectChange } from "../realtime/socket";
+import { Link, navigate, parseProposalsParam, revisionPath, useThreadParam } from "../router";
 import { AuthMenu, AuthModal } from "../ui/AuthMenu";
 import { ContextMenu, type MenuItem } from "../ui/ContextMenu";
 import { DiagnosticList } from "../ui/DiagnosticList";
@@ -100,6 +103,9 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
   const [diagOpen, setDiagOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyKey, setHistoryKey] = useState(0);
+  // Proposals: the panel (also opened by the link back from a review) and a counter that follows the socket.
+  const [proposalsOpen, setProposalsOpen] = useState(() => parseProposalsParam(location.search));
+  const [proposalsKey, setProposalsKey] = useState(0);
   const [compareDraft, setCompareDraft] = useState<number | null>(null);
   const [rev, setRev] = useState<RevisionDetail | null>(null);
   /** Someone else saved the open file while this tab has no unsaved edits. */
@@ -322,8 +328,9 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
   };
 
   // Live updates: the socket only says what changed (also in this user's other tabs); this tab refetches it.
-  const resync = (what: "comments" | "revision" | "files") => {
+  const resync = (what: ProjectChange) => {
     if (what === "comments") return refreshComments();
+    if (what === "proposals") return setProposalsKey((k) => k + 1);
     onRefresh(); // has_unpublished_changes, latest_revision
     if (what === "revision") return setHistoryKey((k) => k + 1);
     refreshFiles()
@@ -343,7 +350,7 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
   // Nothing is queued while the socket is down: after it comes back, look at everything again.
   const wasLive = useRef(live);
   useEffect(() => {
-    if (live && !wasLive.current) for (const what of ["comments", "revision", "files"] as const) resyncRef.current(what);
+    if (live && !wasLive.current) for (const what of ["comments", "revision", "files", "proposals"] as const) resyncRef.current(what);
     wasLive.current = live;
   }, [live]);
 
@@ -398,6 +405,7 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
   const openAnchor = (a: ThreadAnchor, compose: boolean) => {
     if (activeId === null) return;
     setHistoryOpen(false);
+    setProposalsOpen(false);
     setCompareDraft(null);
     setCpanel({ kind: "thread", anchor: anchorIn(activeId, activePath, a), compose, fromList: false, seq: ++commentSeq.current });
   };
@@ -482,6 +490,7 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
         const other = t.file_id !== null && (t.file_id !== view.current.activeId || view.current.readOnly);
         done(other ? `/p/${pid}/f/${t.file_id}` : location.pathname);
         setHistoryOpen(false);
+        setProposalsOpen(false);
         setCompareDraft(null);
         setCpanel({ kind: "thread", anchor, compose: false, fromList: false, seq: ++commentSeq.current });
       },
@@ -491,6 +500,12 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
       cancelled = true;
     };
   }, [pendingThread, filesLoaded, pid]);
+
+  // The link back from a review (`?panel=proposals`) opens the panel; the param is consumed.
+  useEffect(() => {
+    if (parseProposalsParam(location.search)) navigate(location.pathname, { replace: true });
+  }, [fileId]);
+  const openProposals = useOpenCount(pid, proposalsKey, live);
 
   const diagnostics = schema?.diagnostics ?? [];
   const sourceReadOnly = !canEdit || readOnly;
@@ -565,6 +580,7 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
             title="Comments of the project"
             onClick={() => {
               setHistoryOpen(false);
+              setProposalsOpen(false);
               setCompareDraft(null);
               setCpanel((c) => (c?.kind === "list" ? null : { kind: "list" }));
             }}
@@ -575,10 +591,23 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
             aria-pressed={historyOpen}
             onClick={() => {
               setCpanel(null);
+              setProposalsOpen(false);
               setHistoryOpen((o) => !o);
             }}
           >
             History
+          </button>
+          <button
+            aria-pressed={proposalsOpen}
+            title="Changes proposed for review"
+            onClick={() => {
+              setCpanel(null);
+              setHistoryOpen(false);
+              setCompareDraft(null);
+              setProposalsOpen((o) => !o);
+            }}
+          >
+            Proposals{openProposals > 0 ? <span className="count-badge">{openProposals}</span> : null}
           </button>
           {canEdit && <button onClick={() => setDialog({ kind: "share" })}>Share</button>}
           <ThemeToggle pref={env.theme.pref} onChange={env.theme.setPref} />
@@ -624,6 +653,8 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
             onClose={() => setCpanel(null)}
             onSignIn={() => setSignIn(true)}
           />
+        ) : proposalsOpen ? (
+          <ProposalsPanel projectId={pid} refreshKey={proposalsKey} onClose={() => setProposalsOpen(false)} />
         ) : historyOpen ? (
           <HistoryPanel
             projectId={pid}
@@ -659,6 +690,7 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
               <button
                 className="plain"
                 onClick={() => {
+                  setProposalsOpen(false);
                   setHistoryOpen(true);
                   setCompareDraft(revision.number);
                 }}

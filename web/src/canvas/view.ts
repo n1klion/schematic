@@ -9,6 +9,7 @@ import { GlyphAtlas } from "../render/glyphs";
 import { type Camera, Renderer } from "../render/renderer";
 import { distanceToCurve, lineControlPoints } from "../render/lineGeometry";
 import { Builder, type Instances, LINE_WORDS, NO_SLOT, type Scene, buildGroups, buildLines, buildScene } from "../render/scene";
+import type { Highlights } from "../render/highlights";
 import { type Theme, light, rgba } from "../render/theme";
 import { Grid } from "./grid";
 import { History, type Move } from "./history";
@@ -75,6 +76,8 @@ export class View {
   onBadgeClick: ((anchor: ThreadAnchor) => void) | null = null;
   /** Called on a right click over a table (`column`: the row, null: the header). Return true to suppress the browser's menu. */
   onContextMenu: ((hit: RowHit, clientX: number, clientY: number) => boolean) | null = null;
+  /** Tables marked by the visual diff of a proposal (by table id); read whenever the scene is built. */
+  highlights: Highlights | null = null;
   private comments: Count[] = [];
   private badges: PlacedBadge[] = [];
   private grid = new Grid();
@@ -130,7 +133,7 @@ export class View {
     this.schema = schema;
     this.tables = tables;
     this.allSizes = sizes;
-    this.scene = buildScene(schema, tables, sizes, this.atlas, this.renderer.theme);
+    this.scene = buildScene(schema, tables, sizes, this.atlas, this.renderer.theme, this.highlights);
     this.positions = Float32Array.from(positions);
     const hadSelection = this.selected.size > 0;
     this.selected.clear();
@@ -157,7 +160,7 @@ export class View {
     this.renderer.theme = theme;
     const { schema } = this;
     if (!schema || !this.scene) return this.invalidate();
-    this.scene = buildScene(schema, this.tables, this.allSizes, this.atlas, theme);
+    this.scene = buildScene(schema, this.tables, this.allSizes, this.atlas, theme, this.highlights);
     this.renderer.setScene(this.scene, this.positions);
     for (const s of this.selected) this.renderer.setSelected(s, true);
     this.renderer.top = [...this.selected].sort((a, b) => a - b);

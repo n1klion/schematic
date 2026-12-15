@@ -3,7 +3,7 @@
 
 import type { Notification } from "../api/notifications";
 
-export type ProjectChange = "comments" | "revision" | "files";
+export type ProjectChange = "comments" | "revision" | "files" | "proposals";
 
 export type ServerMessage =
   | { type: "notification"; notification: Notification }

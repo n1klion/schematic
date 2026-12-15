@@ -24,6 +24,14 @@ describe("worker handlers", () => {
     expect(r.positions.length).toBe(r.tables.length * 2);
   });
 
+  it("parses a second text without replacing the loaded schema", () => {
+    const h = createHandlers();
+    const first = load(h, example("shop-postgres"));
+    const other = JSON.parse(h.parse({ text: example("shop-mongo") }).modelJson) as Schema;
+    expect(other.tables.length).not.toBe(first.tables.length);
+    expect(h.place({ layout: "", diagram: "", sizes: undefined }).tables.length).toBe(first.tables.length);
+  });
+
   it("falls back to the main diagram for unknown names", () => {
     const h = createHandlers();
     const schema = load(h, example("shop-mongo"));
