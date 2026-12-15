@@ -1,5 +1,6 @@
 mod auth;
 mod comments;
+mod export;
 mod files;
 mod health;
 mod llms;
@@ -29,6 +30,7 @@ pub fn api() -> Router<AppState> {
         .nest("/auth", auth::routes())
         .nest("/projects", projects::routes())
         .nest("/projects/{id}/files", files::routes())
+        .nest("/projects/{id}/export", export::routes())
         .nest("/projects/{id}/revisions", revisions::routes())
         .nest("/projects/{id}/proposals", proposals::routes())
         .nest("/projects/{id}/comments", comments::routes())
@@ -76,6 +78,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("put", "/api/projects/{id}/files/{file_id}"),
     ("patch", "/api/projects/{id}/files/{file_id}"),
     ("delete", "/api/projects/{id}/files/{file_id}"),
+    ("get", "/api/projects/{id}/export"),
     ("get", "/api/projects/{id}/revisions"),
     ("post", "/api/projects/{id}/revisions"),
     ("get", "/api/projects/{id}/revisions/{number}"),

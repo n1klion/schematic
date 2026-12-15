@@ -8,6 +8,7 @@
 
 mod check;
 pub mod diff;
+pub mod export;
 pub mod format;
 pub mod layout;
 pub mod lexer;

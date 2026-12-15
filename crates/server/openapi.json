@@ -36,6 +36,10 @@
       "description": "Draft files"
     },
     {
+      "name": "export",
+      "description": "SQL and Mongoose export of a schema file"
+    },
+    {
       "name": "revisions",
       "description": "Published revisions"
     },
@@ -803,6 +807,109 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/projects/{id}/export": {
+      "get": {
+        "operationId": "exportProject",
+        "summary": "Export a schema file as SQL DDL or Mongoose schemas",
+        "tags": [
+          "export"
+        ],
+        "description": "Needs the viewer role. Exports the draft, or a published revision with `revision`. `format=sql` writes DDL for the postgres and clickhouse databases of the file (mongodb databases are skipped with a comment), `format=mongoose` writes TypeScript Mongoose schemas for its mongodb databases. `path` is required unless the project has exactly one file. `db` limits the export to one database (400 when it does not exist or has the wrong engine for the format). A file with errors is still exported (what could not be read is left out); the number of errors and warnings is in the `X-Schematic-Errors` and `X-Schematic-Warnings` headers. The response is a download named after the file: `<file-stem>.sql` or `<file-stem>.models.ts`.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "sql",
+                "mongoose"
+              ]
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "description": "File path; optional when the project has exactly one file",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "revision",
+            "in": "query",
+            "required": false,
+            "description": "Revision number; omitted means the draft",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "db",
+            "in": "query",
+            "required": false,
+            "description": "Database name; omitted means every database the format applies to",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          },
+          {
+            "shareToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The generated text",
+            "headers": {
+              "Content-Disposition": {
+                "description": "`attachment; filename=\"<file-stem>.sql\"` or `<file-stem>.models.ts`",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Schematic-Errors": {
+                "description": "Number of error diagnostics in the file",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-Schematic-Warnings": {
+                "description": "Number of warning diagnostics in the file",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "404": {
             "$ref": "#/components/responses/NotFound"

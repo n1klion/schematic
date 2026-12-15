@@ -134,6 +134,29 @@ format accepts. `diagnostics` is the parser output for the saved text, so agents
              "current_version": 4 } }
 ```
 
+## Export
+
+`GET /api/projects/{id}/export?format=sql|mongoose&path=&revision=&db=` (viewer) generates code from a schema file
+and returns it as a download (`text/plain`, `Content-Disposition: attachment; filename="<file-stem>.sql"` or
+`<file-stem>.models.ts`).
+
+| Query      | Meaning                                                                                              |
+| ---------- | ---------------------------------------------------------------------------------------------------- |
+| `format`   | Required. `sql`: DDL for the file's `postgres` and `clickhouse` databases. `mongoose`: TypeScript Mongoose schemas for its `mongodb` databases. |
+| `path`     | The file. Required unless the project has exactly one file (400 otherwise); 404 for an unknown path. |
+| `revision` | A revision number. Omitted: the draft. 404 for an unknown revision.                                  |
+| `db`       | Export one database. 400 when it does not exist or has the wrong engine for the format. Omitted: every database the format applies to; the others are skipped with a comment. |
+
+A file with errors is still exported (what could not be read is left out, and the output says so in its header). The
+response headers `X-Schematic-Errors` and `X-Schematic-Warnings` carry the diagnostic counts; use
+`GET .../files/{file_id}` for the diagnostics themselves. The mappings and limitations are described in
+[Writing schemas](writing-schemas.md#export).
+
+```sh
+curl -s -H "$A" "$H/api/projects/$P/export?format=sql&path=schema.schm&db=main" -o main.sql
+curl -s -H "$A" "$H/api/projects/$P/export?format=mongoose&revision=3" -OJ   # saves <file-stem>.models.ts
+```
+
 ## Revisions
 
 The files hold the draft. Publishing snapshots all draft files into a numbered, immutable revision (1, 2, ...).

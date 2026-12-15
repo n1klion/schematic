@@ -4,15 +4,17 @@
 //! `Float64Array [x0, y0, x1, y1, ...]` in the order of `diagramTables()`.
 //!
 //! ```js
-//! import init, { Document, format, diff } from "./schematic_wasm.js";
+//! import init, { Document, format, diff, exportSql } from "./schematic_wasm.js";
 //! await init();
 //! const doc = new Document(text);
 //! const model = JSON.parse(doc.modelJson());
 //! const tables = doc.diagramTables("");            // Uint32Array of table indices
 //! const xy = doc.resolve(layoutJson, "", undefined); // Float64Array of positions
+//! const { output, diagnostics, error } = JSON.parse(exportSql(text, undefined)); // or exportMongoose
 //! ```
 
 use schematic_core::Schema;
+use schematic_core::export::Format;
 use schematic_core::layout::{self, Layout, Point, Size, Style};
 use wasm_bindgen::prelude::*;
 
@@ -95,12 +97,37 @@ pub fn diff(old: &str, new: &str) -> String {
     serde_json::to_string(&d).expect("diff serializes")
 }
 
+/// SQL DDL for the PostgreSQL and ClickHouse databases of a schema text (or the one database `db`), as JSON
+/// `{ output, diagnostics, error }`. `output` is `null` and `error` a message when the export cannot run (an unknown
+/// database, or one of the wrong engine). A schema with errors is still exported; its diagnostics are listed.
+#[wasm_bindgen(js_name = exportSql)]
+pub fn export_sql(src: &str, db: Option<String>) -> String {
+    export_json(src, Format::Sql, db.as_deref())
+}
+
+/// TypeScript Mongoose schemas for the MongoDB databases of a schema text (or the one database `db`), as JSON
+/// `{ output, diagnostics, error }` (see `exportSql`).
+#[wasm_bindgen(js_name = exportMongoose)]
+pub fn export_mongoose(src: &str, db: Option<String>) -> String {
+    export_json(src, Format::Mongoose, db.as_deref())
+}
+
 #[wasm_bindgen]
 pub fn version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
 
 // ---- plain Rust, testable without a JS host ------------------------------------------------------------------
+
+pub fn export_json(src: &str, format: Format, db: Option<&str>) -> String {
+    let schema = schematic_core::parse(src);
+    let result = schematic_core::export::export(&schema, format, db);
+    let (output, error) = match result {
+        Ok(output) => (Some(output), None),
+        Err(e) => (None, Some(e.to_string())),
+    };
+    serde_json::json!({ "output": output, "diagnostics": schema.diagnostics, "error": error }).to_string()
+}
 
 fn style(name: &str) -> Result<Style, String> {
     serde_json::from_value(serde_json::Value::String(name.to_string()))
@@ -170,6 +197,32 @@ mod tests {
         assert!(arrange(&schema, "", "compact", Some(vec![1.0])).unwrap_err().contains("expected 10 sizes"));
         assert!(resolve(&schema, "{", "", None).unwrap_err().contains("invalid layout"));
         assert!(store_positions(&schema, "", "", &[1.0]).unwrap_err().contains("expected 10 positions"));
+    }
+
+    #[test]
+    fn export_returns_output_and_diagnostics() {
+        let v: serde_json::Value = serde_json::from_str(&export_json(SRC, Format::Mongoose, None)).unwrap();
+        assert!(v["output"].as_str().unwrap().contains("export const customersSchema = new Schema({"));
+        assert_eq!(v["diagnostics"], serde_json::json!([]));
+        assert!(v["error"].is_null());
+
+        let v: serde_json::Value =
+            serde_json::from_str(&export_sql("postgres d { table t { id int [pk] } }", None)).unwrap();
+        assert!(v["output"].as_str().unwrap().contains("CREATE TABLE t ("));
+    }
+
+    #[test]
+    fn export_reports_problems_without_throwing() {
+        let v: serde_json::Value = serde_json::from_str(&export_sql(SRC, Some("shop".into()))).unwrap();
+        assert!(v["output"].is_null());
+        assert!(v["error"].as_str().unwrap().contains("use the mongoose format"));
+        let v: serde_json::Value = serde_json::from_str(&export_mongoose(SRC, Some("nope".into()))).unwrap();
+        assert!(v["error"].as_str().unwrap().contains("no database `nope`"));
+        // A schema with errors is still exported, with its diagnostics.
+        let v: serde_json::Value =
+            serde_json::from_str(&export_sql("postgres d { table t { a } table u { id int } }", None)).unwrap();
+        assert!(v["output"].as_str().unwrap().contains("CREATE TABLE u ("));
+        assert_eq!(v["diagnostics"][0]["code"], "missing-type");
     }
 
     #[test]

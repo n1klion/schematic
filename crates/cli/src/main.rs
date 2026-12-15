@@ -4,6 +4,7 @@
 use std::io::Read;
 use std::process::ExitCode;
 
+use schematic_core::export::{self, Format};
 use schematic_core::layout::{self, Layout, Style};
 use schematic_core::{Schema, Severity};
 
@@ -21,6 +22,11 @@ USAGE:
   schematic layout FILE [--style left_to_right|pipeline|compact] [--diagram NAME] [--layout LAYOUT.json] [--write]
       Auto-arrange a diagram (default: the main one) and print the layout JSON. With --layout, positions
       are merged into that layout (--write saves it there).
+  schematic export FILE --format sql|mongoose [--db NAME] [-o OUT]
+      Generate SQL DDL (PostgreSQL and ClickHouse databases) or TypeScript Mongoose schemas (MongoDB databases).
+      --db limits the output to one database; -o writes to a file instead of standard output. A schema with errors
+      is still exported (what could not be read is left out); its diagnostics go to standard error and the exit
+      code is 1.
   schematic model FILE
       Print the parsed model as JSON.
   schematic help
@@ -39,6 +45,7 @@ fn main() -> ExitCode {
         "fmt" => fmt(rest),
         "diff" => diff(rest),
         "layout" => layout_cmd(rest),
+        "export" => export(rest),
         "model" => model(rest),
         "help" | "--help" | "-h" => {
             print!("{HELP}");
@@ -67,8 +74,8 @@ impl Args {
         let mut i = 0;
         while i < args.len() {
             let a = &args[i];
-            if a.starts_with("--") {
-                let name = a.trim_start_matches("--");
+            if a.starts_with("--") || a == "-o" {
+                let name = if a == "-o" { "output" } else { a.trim_start_matches("--") };
                 if with_value.contains(&name) {
                     let v = args.get(i + 1).ok_or_else(|| format!("`{a}` needs a value"))?;
                     out.flags.push((name.to_string(), Some(v.clone())));
@@ -226,4 +233,27 @@ fn model(args: &[String]) -> Result<ExitCode, String> {
     let schema = schematic_core::parse(&read(file)?);
     println!("{}", serde_json::to_string_pretty(&schema).unwrap());
     Ok(ExitCode::SUCCESS)
+}
+
+fn export(args: &[String]) -> Result<ExitCode, String> {
+    let a = Args::parse(args, &["format", "db", "output"], &[])?;
+    let [file] = a.positional.as_slice() else {
+        return Err("export: expected one FILE".into());
+    };
+    let format = match a.value("format") {
+        Some(name) => {
+            Format::from_name(name).ok_or_else(|| format!("unknown format `{name}`; expected sql or mongoose"))?
+        }
+        None => return Err("export: --format sql|mongoose is required".into()),
+    };
+    let schema = schematic_core::parse(&read(file)?);
+    let output = export::export(&schema, format, a.value("db")).map_err(|e| format!("export: {e}"))?;
+    for d in &schema.diagnostics {
+        eprintln!("{file}:{d}");
+    }
+    match a.value("output") {
+        Some(path) => std::fs::write(path, output).map_err(|e| format!("{path}: {e}"))?,
+        None => print!("{output}"),
+    }
+    Ok(if schema.has_errors() { ExitCode::FAILURE } else { ExitCode::SUCCESS })
 }

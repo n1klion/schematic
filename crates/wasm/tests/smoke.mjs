@@ -33,6 +33,14 @@ assert.throws(() => wasm.format("postgres d { table t { a int [pk }"), /syntax/)
 const diff = JSON.parse(wasm.diff("postgres d { table t { a int } }", "postgres d { table t { a text } }"));
 assert.equal(diff.changes[0].fields[0].new, "text");
 
+const mongoose = JSON.parse(wasm.exportMongoose(text, undefined));
+assert.match(mongoose.output, /export const customersSchema = new Schema\(\{/);
+assert.deepEqual(mongoose.diagnostics, []);
+const sql = JSON.parse(wasm.exportSql(text, "shop"));
+assert.equal(sql.output, null);
+assert.match(sql.error, /use the mongoose format/);
+assert.match(JSON.parse(wasm.exportSql("postgres d { table t { id int [pk] } }", undefined)).output, /CREATE TABLE t \(/);
+
 const broken = new wasm.Document("postgres d { table t { a } }");
 assert.equal(JSON.parse(broken.diagnosticsJson())[0].code, "missing-type");
 

@@ -30,7 +30,7 @@ For agents (and people) editing schemas: [docs/writing-schemas.md](docs/writing-
 
 - `crates/core`: lexer, syntax tree, model, name resolution, per-engine checks, formatter, semantic diff,
   auto-layouts and the stored layout format (Rust).
-- `crates/cli`: the `schematic` command: `check`, `fmt`, `diff`, `layout`, `model`.
+- `crates/cli`: the `schematic` command: `check`, `fmt`, `diff`, `layout`, `export`, `model`.
 - `crates/server`: the `schematic-server` binary: axum REST API on Postgres (sqlx), also serves the web app.
 - `crates/wasm`: WebAssembly bindings of the core for the browser (runs in a Web Worker).
 - `spec`: the language description and example schemas, also parsed by the tests.

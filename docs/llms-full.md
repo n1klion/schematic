@@ -492,6 +492,20 @@ table (and column) must exist in the file's current draft, else 400. `body` is t
 (limited to its projects) and tell you about replies to your threads, published revisions and proposal decisions.
 Marking them read needs a browser session.
 
+### 4.6 Export (SQL and Mongoose)
+
+`GET /api/projects/{id}/export?format=sql|mongoose&path=&revision=&db=` (viewer) returns generated code as plain
+text (a download named `<file-stem>.sql` or `<file-stem>.models.ts`). `format=sql` writes DDL for the file's
+`postgres` and `clickhouse` databases, `format=mongoose` TypeScript Mongoose schemas for its `mongodb` databases; the
+other databases are skipped with a comment. `path` is required unless the project has exactly one file, `revision`
+omitted means the draft, `db` limits the output to one database (400 for an unknown one or the wrong engine). A file
+with errors is still exported; the headers `X-Schematic-Errors` and `X-Schematic-Warnings` count the diagnostics.
+
+```sh
+curl -s -H "$A" "$H/api/projects/$P/export?format=sql&path=schema.schm&db=main"   # DDL of one database, from the draft
+curl -s -H "$A" "$H/api/projects/$P/export?format=mongoose&revision=3&path=schema.schm" -o models.ts
+```
+
 ## 5. Errors
 
 Every error has a status code and the same body:
