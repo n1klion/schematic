@@ -1,0 +1,86 @@
+// The same shop in MongoDB (ported from the mongogram sample): inline and named embedded documents,
+// arrays, references between collections and sub-diagrams.
+
+mongodb shop {
+  collection customers [note: 'Registered shoppers.'] {
+    _id ObjectId [pk]
+    email String [not null]
+    name String [not null]
+    addresses Address[]
+    marketingOptIn Boolean [not null]
+    created Date [not null]
+  }
+
+  embed Address {
+    label String
+    line1 String [not null]
+    city String [not null]
+    country String [not null, note: 'ISO 3166-1 alpha-2']
+  }
+
+  collection categories [note: 'Category tree.'] {
+    _id ObjectId [pk]
+    name String [not null]
+    parentId ObjectId [ref: > categories]
+  }
+
+  collection products [note: 'Things we sell.'] {
+    _id ObjectId [pk]
+    sku String [not null]
+    name String [not null]
+    categoryId ObjectId [not null, ref: > categories]
+    price [not null] {
+      amount Number [not null]
+      currency String [not null]
+    }
+    images String[]
+    stock Number [not null]
+    active Boolean [not null]
+
+    indexes {
+      sku [unique]
+    }
+  }
+
+  collection orders [note: 'One checkout.'] {
+    _id ObjectId [pk]
+    customerId ObjectId [not null, ref: > customers]
+    items object[] [not null] {
+      productId ObjectId [not null, ref: > products]
+      quantity Number [not null]
+      unitPrice Number [not null]
+    }
+    shipping {
+      line1 String [not null]
+      city String [not null]
+      country String [not null]
+    }
+    total Number [not null]
+    status String [not null, note: 'pending | paid | shipped | cancelled']
+    couponId ObjectId [ref: > coupons]
+    created Date [not null]
+
+    indexes {
+      (customerId, created desc)
+    }
+  }
+
+  collection coupons [note: 'Discount codes.'] {
+    _id ObjectId [pk]
+    code String [not null]
+    percentOff Number [not null]
+    expires Date
+  }
+
+  collection reviews [note: 'Product reviews.'] {
+    _id ObjectId [pk]
+    productId ObjectId [not null, ref: > products]
+    customerId ObjectId [not null, ref: > customers]
+    rating Number [not null, note: '1 to 5']
+    text String
+    created Date [not null]
+  }
+}
+
+diagram "Catalog" { categories, products, reviews }
+diagram "Checkout" { customers, orders, coupons, products }

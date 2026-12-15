@@ -1,0 +1,15 @@
+[package]
+name = "schematic-cli"
+description = "Command-line tool for Schematic schemas: check, fmt, diff, layout"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "schematic"
+path = "src/main.rs"
+
+[dependencies]
+schematic-core = { path = "../core" }
+serde_json.workspace = true

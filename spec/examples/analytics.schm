@@ -1,0 +1,83 @@
+// Several databases at once: users live in PostgreSQL, orders in MongoDB, events in ClickHouse.
+// Relationships cross databases; materialized views show where their data comes from.
+
+project analytics {
+  note: '''
+    Product analytics.
+    Events are written to ClickHouse and joined with users from PostgreSQL.
+  '''
+}
+
+postgres main {
+  table users [color: #3b82f6] {
+    id bigserial [pk]
+    email varchar(255) [unique, not null]
+    status user_status [not null, default: 'active']
+    created_at timestamp with time zone [not null, default: `now()`]
+    note: 'Registered users'
+  }
+
+  table billing.invoices {
+    id bigserial [pk]
+    user_id bigint [not null, ref: > users.id]
+    amount numeric(12, 2) [not null, check: `amount >= 0`]
+    issued_at timestamptz [not null]
+  }
+
+  enum user_status { active, banned }
+}
+
+mongodb app {
+  collection orders {
+    _id ObjectId [pk]
+    userId Long [not null, ref: > main.users.id]
+    invoiceId Long
+    items OrderItem[] [not null]
+  }
+
+  embed OrderItem {
+    sku String [not null]
+    qty Int [not null]
+  }
+}
+
+clickhouse events [cluster: 'analytics'] {
+  table page_views [engine: ReplicatedMergeTree, order_by: `(user_id, ts)`, partition_by: `toYYYYMM(ts)`, ttl: `ts + INTERVAL 90 DAY`] {
+    ts DateTime64(3, 'UTC')
+    user_id UInt64 [ref: > main.users.id]
+    url LowCardinality(String)
+    referrer Nullable(String)
+    tags Array(LowCardinality(String))
+    props Map(String, String) [codec: `ZSTD(3)`]
+    kind Enum8('view' = 1, 'click' = 2)
+  }
+
+  table daily_views [engine: SummingMergeTree, order_by: `(day, url)`] {
+    day Date
+    url LowCardinality(String)
+    views UInt64
+  }
+
+  materialized view daily_views_mv [from: page_views, to: daily_views] {
+    as: '''
+      SELECT toDate(ts) AS day, url, count() AS views
+      FROM events.page_views
+      GROUP BY day, url
+    '''
+  }
+
+  dictionary users_dict [source: `POSTGRESQL(host 'pg' db 'main' table 'users')`, layout: hashed, lifetime: 300] {
+    id UInt64 [pk]
+    email String
+  }
+}
+
+ref order_invoice: app.orders.invoiceId > main.billing.invoices [note: 'Set once the order is paid']
+
+group users [color: #3b82f6, note: 'Everything about a user'] {
+  main.users
+  app.orders
+  events.users_dict
+}
+
+diagram "Events" { events.* }

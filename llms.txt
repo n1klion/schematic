@@ -1,0 +1,10 @@
+# Schematic
+
+> Database schemas (PostgreSQL, MongoDB, ClickHouse) as plain text `.schm` files, with relationships across databases.
+> Agents read and edit the text; table positions are stored separately and never appear in it.
+
+## Docs
+
+- [Writing schemas](docs/writing-schemas.md): practical guide for agents — rules, cheat sheet, per-engine recipes, common mistakes, diagnostics and how to fix them
+- [Language reference](spec/language.md): the complete syntax and semantics
+- [Examples](spec/examples): complete schemas (PostgreSQL shop, MongoDB shop, three databases with cross-database refs)

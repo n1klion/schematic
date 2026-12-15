@@ -1,0 +1,12 @@
+[package]
+name = "schematic-core"
+description = "Parser, model and checks for the Schematic schema language"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
