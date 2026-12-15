@@ -3,7 +3,7 @@
 import type { Schema } from "../model";
 import { GlyphAtlas } from "../render/glyphs";
 import { type Camera, Renderer } from "../render/renderer";
-import { type Scene, buildGroups, buildScene } from "../render/scene";
+import { type Scene, buildGroups, buildLines, buildScene } from "../render/scene";
 import { type Theme, light } from "../render/theme";
 
 const MIN_ZOOM = 0.02;
@@ -61,6 +61,7 @@ export class View {
     this.positions = Float32Array.from(positions);
     this.selected.clear();
     this.renderer.setScene(this.scene, this.positions);
+    this.renderer.setLines(buildLines(schema, this.scene, this.renderer.theme));
     this.updateGroups();
     this.fit();
   }

@@ -10,6 +10,8 @@ export interface Theme {
   text: string;
   muted: string;
   group: string;
+  /** Relationship line colors. */
+  line: { reference: string; embedding: string; lineage: string; crossDatabase: string };
   header: Record<string, string>;
 }
 
@@ -23,6 +25,7 @@ export const light: Theme = {
   text: "#1f2328",
   muted: "#6e7781",
   group: "#6e7781",
+  line: { reference: "#8b949e", embedding: "#5f9e78", lineage: "#8a5cc4", crossDatabase: "#d97706" },
   header: {
     postgres: "#336791",
     mongodb: "#1f8a4c",

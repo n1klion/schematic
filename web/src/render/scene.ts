@@ -1,7 +1,7 @@
 // Turns the schema model into GPU instance data. Geometry is in table-local coordinates; a table's position lives
 // in a float texture, so moving a table never rebuilds its instances.
 
-import type { Schema, Table } from "../model";
+import type { Endpoint, Schema, Table } from "../model";
 import { type GlyphSource, SDF_SIZE, type Weight, measureText } from "./glyphs";
 import { type Theme, rgba } from "./theme";
 
@@ -19,6 +19,13 @@ export const NO_SLOT = 0xffffffff;
 
 export const RECT_WORDS = 8; // x y w h | fill | stroke | radius | slot
 export const GLYPH_WORDS = 7; // x y scale | u v | w h | color | slot
+/** slotA | rowA | slotB | rowB | color | flags (see `LINE_*`). */
+export const LINE_WORDS = 6;
+export const LINE_DASHED = 1;
+export const LINE_FROM_MANY = 2;
+export const LINE_FROM_ONE = 4;
+export const LINE_TO_MANY = 8;
+export const LINE_TO_ONE = 16;
 
 /** A growable instance buffer viewed as f32/u32/u16. */
 export class Instances {
@@ -283,4 +290,41 @@ export function buildGroups(
     b.text(g.name, x0 + 14, y0 + 24, 14, 1, rgba(color), NO_SLOT);
   }
   return { rects: b.rects, glyphs: b.glyphs };
+}
+
+/** Y of the attachment point of a line end inside the card: the first column's row, or the header center. */
+function endpointRow(schema: Schema, e: Endpoint): number {
+  const c = e.columns[0];
+  if (c === undefined || c >= (schema.tables[e.table]?.columns.length ?? 0)) return HEADER / 2;
+  return HEADER + c * ROW + ROW / 2;
+}
+
+function cardinalityFlags(e: Endpoint, many: number, one: number): number {
+  return e.cardinality === "many" ? many : e.cardinality === "one" ? one : 0;
+}
+
+/** Relationship lines between the tables of the scene. The shader reads table positions, so dragging needs no rebuild. */
+export function buildLines(schema: Schema, scene: Scene, theme: Theme): Instances {
+  const lines = new Instances(LINE_WORDS, Math.max(16, schema.refs.length));
+  const slotOf = new Map<number, number>();
+  scene.tables.forEach((t, s) => slotOf.set(t, s));
+  for (const r of schema.refs) {
+    const a = slotOf.get(r.from.table);
+    const b = slotOf.get(r.to.table);
+    if (a === undefined || b === undefined) continue;
+    const i = lines.push();
+    const { f32, u32 } = lines;
+    const dashed = r.kind !== "reference";
+    const base = r.cross_database ? theme.line.crossDatabase : theme.line[r.kind];
+    u32[i] = a;
+    f32[i + 1] = endpointRow(schema, r.from);
+    u32[i + 2] = b;
+    f32[i + 3] = endpointRow(schema, r.to);
+    u32[i + 4] = rgba(r.color ?? base);
+    u32[i + 5] =
+      (dashed ? LINE_DASHED : 0) |
+      cardinalityFlags(r.from, LINE_FROM_MANY, LINE_FROM_ONE) |
+      cardinalityFlags(r.to, LINE_TO_MANY, LINE_TO_ONE);
+  }
+  return lines;
 }

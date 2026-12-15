@@ -1,13 +1,18 @@
 import { describe, expect, it } from "vitest";
-import type { Column, Schema, Table } from "../model";
+import type { Column, Endpoint, Ref, Schema, Table } from "../model";
 import { type Glyph, type GlyphSource, SDF_SIZE } from "./glyphs";
 import {
   GLYPH_WORDS,
   GROUP_PADDING,
   GROUP_TITLE,
   HEADER,
+  LINE_DASHED,
+  LINE_FROM_MANY,
+  LINE_TO_ONE,
+  LINE_WORDS,
   ROW,
   buildGroups,
+  buildLines,
   buildScene,
   measureTables,
 } from "./scene";
@@ -160,6 +165,67 @@ describe("buildGroups", () => {
     expect(f[2]).toBe(x1 + GROUP_PADDING - (100 - GROUP_PADDING));
     expect(f[3]).toBe(y1 + GROUP_PADDING - (50 - GROUP_PADDING - GROUP_TITLE));
     expect(g.glyphs.count).toBe(1); // title "G"
+  });
+});
+
+const end = (table: number, columns: number[] = [], cardinality: Endpoint["cardinality"] = "one"): Endpoint => ({
+  table,
+  columns,
+  cardinality,
+});
+
+const ref = (from: Endpoint, to: Endpoint, extra: Partial<Ref> = {}): Ref => ({
+  kind: "reference",
+  name: null,
+  from,
+  to,
+  on_delete: null,
+  on_update: null,
+  color: null,
+  note: null,
+  cross_database: false,
+  optional: false,
+  ...extra,
+});
+
+describe("buildLines", () => {
+  const withRefs = (refs: Ref[], order = [0, 1, 2]) => {
+    const s = { ...small, refs };
+    const sc = buildScene(s, new Uint32Array(order), measureTables(s, atlas), atlas, light);
+    return buildLines(s, sc, light);
+  };
+
+  it("skips refs with a table outside the scene", () => {
+    const l = withRefs([ref(end(0, [0]), end(1)), ref(end(0, [0]), end(2))], [0, 1]);
+    expect(l.count).toBe(1);
+  });
+
+  it("maps schema tables to slots and picks column or header rows", () => {
+    const l = withRefs([ref(end(0, [1], "many"), end(1))], [1, 0]); // table 0 is slot 1, table 1 is slot 0
+    expect(l.u32[0]).toBe(1);
+    expect(l.f32[1]).toBe(HEADER + ROW + ROW / 2);
+    expect(l.u32[2]).toBe(0);
+    expect(l.f32[3]).toBe(HEADER / 2);
+    expect(l.u32[5]! & LINE_FROM_MANY).toBeTruthy();
+    expect(l.u32[5]! & LINE_TO_ONE).toBeTruthy();
+    expect(l.u32[5]! & LINE_DASHED).toBe(0);
+    expect(l.u32[4]).toBe(rgba(light.line.reference));
+    expect(l.bytes.length).toBe(LINE_WORDS * 4);
+  });
+
+  it("dashes embedding and lineage, colors cross-database, honors overrides", () => {
+    const l = withRefs([
+      ref(end(0), end(1), { kind: "embedding" }),
+      ref(end(0), end(1), { kind: "lineage" }),
+      ref(end(0), end(1), { cross_database: true }),
+      ref(end(0), end(1), { cross_database: true, color: "#123456" }),
+    ]);
+    const at = (i: number) => [l.u32[i * LINE_WORDS + 4]!, l.u32[i * LINE_WORDS + 5]!] as const;
+    expect(at(0)).toEqual([rgba(light.line.embedding), LINE_DASHED | 4 | 16]);
+    expect(at(1)[0]).toBe(rgba(light.line.lineage));
+    expect(at(1)[1]! & LINE_DASHED).toBe(LINE_DASHED);
+    expect(at(2)).toEqual([rgba(light.line.crossDatabase), 4 | 16]);
+    expect(at(3)[0]).toBe(rgba("#123456"));
   });
 });
 

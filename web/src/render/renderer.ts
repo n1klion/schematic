@@ -2,7 +2,7 @@
 // (one texel per slot), so moving or selecting a table is a single texel upload.
 
 import { SDF_SIZE, type GlyphAtlas } from "./glyphs";
-import { GLYPH_WORDS, type Instances, RECT_WORDS, type Scene } from "./scene";
+import { GLYPH_WORDS, type Instances, LINE_WORDS, RECT_WORDS, type Scene } from "./scene";
 import { type Theme, rgbaFloat } from "./theme";
 
 export interface Camera {
@@ -15,6 +15,10 @@ export interface Camera {
 const TABLE_TEX_WIDTH = 1024;
 /** Text smaller than this many CSS pixels on screen is not drawn. */
 const MIN_TEXT_PX = 3.5;
+/** Segments per line curve. */
+const LINE_SEGMENTS = 32;
+/** Curve strip, one bridging vertex, then 2 ends x 4 marker quads x 6 vertices. */
+const LINE_VERTICES = 2 * (LINE_SEGMENTS + 1) + 1 + 2 * 4 * 6;
 
 const COMMON = /* glsl */ `#version 300 es
 precision highp float;
@@ -32,6 +36,131 @@ vec4 clip(vec2 world) {
   return vec4(p.x, -p.y, 0.0, 1.0);
 }
 `;
+
+const LINE_VS = /* glsl */ `${COMMON}
+const int N = ${LINE_SEGMENTS};
+const int CURVE_VERTS = 2 * (N + 1);
+const float GAP = 24.0;        // horizontal gap that makes two tables "side by side", world units
+const float MARK = 8.0;        // marker size, CSS px
+in uint a_slotA;
+in float a_rowA;
+in uint a_slotB;
+in float a_rowB;
+in vec4 a_color;
+in uint a_flags;
+uniform vec4 u_selection;
+out float v_across;   // signed CSS px distance from the line center
+out float v_arc;      // CSS px along the line
+flat out float v_half;
+flat out float v_dashed;
+out vec4 v_color;
+
+vec2 bezier(float t, vec2 p0, vec2 p1, vec2 p2, vec2 p3) {
+  float m = 1.0 - t;
+  return m * m * m * p0 + 3.0 * m * m * t * p1 + 3.0 * m * t * t * p2 + t * t * t * p3;
+}
+vec2 bezierTangent(float t, vec2 p0, vec2 p1, vec2 p2, vec2 p3) {
+  float m = 1.0 - t;
+  return 3.0 * m * m * (p1 - p0) + 6.0 * m * t * (p2 - p1) + 3.0 * t * t * (p3 - p2);
+}
+
+void main() {
+  vec4 ta = tableData(a_slotA);
+  vec4 tb = tableData(a_slotB);
+  float zoom = u_view.z;
+  float px = 1.0 / zoom;   // one CSS pixel in world units
+  bool hi = ta.z > 0.5 || tb.z > 0.5;
+  float hw = hi ? 1.25 : 0.75;   // half width, CSS px
+  float margin = hw + 1.0;       // room for antialiasing
+
+  // Exit sides: +1 leaves through the right edge, -1 through the left.
+  float sA = 1.0;
+  float sB = 1.0;
+  if (a_slotA != a_slotB) {
+    if (tb.x > ta.x + ta.w + GAP) { sB = -1.0; }
+    else if (tb.x + tb.w + GAP < ta.x) { sA = -1.0; }
+  }
+  vec2 p0 = vec2(sA > 0.0 ? ta.x + ta.w : ta.x, ta.y + a_rowA);
+  vec2 p3 = vec2(sB > 0.0 ? tb.x + tb.w : tb.x, tb.y + a_rowB);
+  float off = max(40.0, 0.4 * abs(p3.x - p0.x));
+  vec2 p1 = p0 + vec2(sA * off, 0.0);
+  vec2 p2 = p3 + vec2(sB * off, 0.0);
+  if (a_slotA == a_slotB) {
+    p1.y -= 16.0;
+    p2.y += 16.0;
+  }
+  float len = 0.5 * (length(p1 - p0) + length(p2 - p1) + length(p3 - p2) + length(p3 - p0)) * zoom;
+
+  int id = gl_VertexID;
+  vec2 pos;
+  float across = 0.0;
+  float arc = 0.0;
+  float dashed = 0.0;
+  if (id <= CURVE_VERTS) {
+    int i = min(id, CURVE_VERTS - 1);
+    float t = float(i / 2) / float(N);
+    float side = (i % 2 == 0) ? -1.0 : 1.0;
+    vec2 d = bezierTangent(t, p0, p1, p2, p3);
+    vec2 n = normalize(vec2(-d.y, d.x) + vec2(1e-6, 0.0));
+    pos = bezier(t, p0, p1, p2, p3) + n * side * margin * px;
+    across = side * margin;
+    arc = t * len;
+    dashed = float((a_flags & 1u) != 0u);
+  } else {
+    int m = id - CURVE_VERTS - 1;
+    int e = m / 24;
+    int q = (m % 24) / 6;
+    int j = m % 6;
+    int c = min(max(j - 1, 0), 3);
+    vec2 end = e == 0 ? p0 : p3;
+    float s = e == 0 ? sA : sB;
+    uint many = e == 0 ? 2u : 8u;
+    uint one = e == 0 ? 4u : 16u;
+    vec2 a = end;
+    vec2 b = end;
+    if (q < 3 && (a_flags & many) != 0u) {
+      // Crow's foot: three strokes from a point on the line to the card edge.
+      a = end + vec2(0.0, float(q - 1) * 0.625 * MARK * px);
+      b = end + vec2(s * MARK * px, 0.0);
+    } else if (q == 3 && (a_flags & one) != 0u) {
+      a = end + vec2(s * 0.75 * MARK * px, -0.625 * MARK * px);
+      b = end + vec2(s * 0.75 * MARK * px, 0.625 * MARK * px);
+    }
+    vec2 d = b - a;
+    vec2 n = length(d) > 0.0 ? normalize(vec2(-d.y, d.x)) : vec2(0.0);
+    float side = (c % 2 == 0) ? -1.0 : 1.0;
+    pos = (c < 2 ? a : b) + n * side * margin * px;
+    across = side * margin;
+  }
+  gl_Position = clip(pos);
+  v_across = across;
+  v_arc = arc;
+  v_half = hw;
+  v_dashed = dashed;
+  vec4 col = hi ? u_selection : a_color;
+  v_color = vec4(col.rgb * col.a, col.a);
+}`;
+
+const LINE_FS = /* glsl */ `#version 300 es
+precision highp float;
+uniform vec4 u_view;
+in float v_across;
+in float v_arc;
+flat in float v_half;
+flat in float v_dashed;
+in vec4 v_color;
+out vec4 color;
+void main() {
+  float px = 1.0 / u_view.w;
+  float a = clamp((v_half - abs(v_across)) / px + 0.5, 0.0, 1.0);
+  if (v_dashed > 0.5) {
+    float m = mod(v_arc, 10.0);   // dash 6, gap 4 (CSS px)
+    float dd = m < 6.0 ? min(m, 6.0 - m) : -min(m - 6.0, 10.0 - m);
+    a *= clamp(dd / px + 0.5, 0.0, 1.0);
+  }
+  if (a <= 0.0) discard;
+  color = v_color * a;
+}`;
 
 const RECT_VS = /* glsl */ `${COMMON}
 in vec2 a_corner;
@@ -130,19 +259,20 @@ interface Layer {
   buffer: WebGLBuffer;
   vao: WebGLVertexArrayObject;
   count: number;
-  kind: "rect" | "glyph";
+  kind: "rect" | "glyph" | "line";
 }
 
 export class Renderer {
   readonly gl: WebGL2RenderingContext;
   private rectProgram: Program;
   private glyphProgram: Program;
+  private lineProgram: Program;
   private corners: WebGLBuffer;
   private tableTex: WebGLTexture;
   private tableData = new Float32Array(0);
   private atlasTex: WebGLTexture;
   private atlasVersion = -1;
-  private layers: Partial<Record<"groupRects" | "groupGlyphs" | "rects" | "glyphs", Layer>> = {};
+  private layers: Partial<Record<"groupRects" | "groupGlyphs" | "lines" | "rects" | "glyphs", Layer>> = {};
   private scene: Scene | null = null;
   /** Slots drawn again on top of everything (the ones being dragged). */
   top: number[] = [];
@@ -160,6 +290,7 @@ export class Renderer {
     this.gl = gl;
     this.rectProgram = program(gl, RECT_VS, RECT_FS);
     this.glyphProgram = program(gl, GLYPH_VS, GLYPH_FS);
+    this.lineProgram = program(gl, LINE_VS, LINE_FS);
     this.corners = gl.createBuffer()!;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.corners);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
@@ -199,6 +330,7 @@ export class Renderer {
     for (let s = 0; s < n; s++) {
       this.tableData[s * 4] = positions[s * 2]!;
       this.tableData[s * 4 + 1] = positions[s * 2 + 1]!;
+      this.tableData[s * 4 + 3] = scene.sizes[s * 2]!;
     }
     const gl = this.gl;
     gl.bindTexture(gl.TEXTURE_2D, this.tableTex);
@@ -208,6 +340,10 @@ export class Renderer {
   setGroups(g: { rects: Instances; glyphs: Instances }) {
     this.layers.groupRects = this.layer("rect", g.rects, this.layers.groupRects);
     this.layers.groupGlyphs = this.layer("glyph", g.glyphs, this.layers.groupGlyphs);
+  }
+
+  setLines(lines: Instances) {
+    this.layers.lines = this.layer("line", lines, this.layers.lines);
   }
 
   /** Moves one table. */
@@ -242,8 +378,8 @@ export class Renderer {
     gl.clear(gl.COLOR_BUFFER_BIT);
 
     const view = [camera.x, camera.y, camera.zoom, this.dpr] as const;
-    const { groupRects, groupGlyphs, rects, glyphs } = this.layers;
-    for (const layer of [groupRects, groupGlyphs, rects, glyphs]) {
+    const { groupRects, groupGlyphs, lines, rects, glyphs } = this.layers;
+    for (const layer of [groupRects, groupGlyphs, lines, rects, glyphs]) {
       if (layer && layer.count > 0) this.draw(layer, view, 0, layer.count);
     }
     if (this.scene && rects && glyphs) {
@@ -261,7 +397,7 @@ export class Renderer {
   private draw(layer: Layer, view: readonly [number, number, number, number], first: number, count: number) {
     if (count <= 0) return;
     const gl = this.gl;
-    const p = layer.kind === "rect" ? this.rectProgram : this.glyphProgram;
+    const p = this.programOf(layer.kind);
     gl.useProgram(p.program);
     gl.uniform4f(p.uniforms.u_view!, ...view);
     gl.uniform2f(p.uniforms.u_size!, this.width, this.height);
@@ -277,22 +413,33 @@ export class Renderer {
     }
     gl.bindVertexArray(layer.vao);
     if (first > 0) this.pointAttributes(layer, first);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
+    if (layer.kind === "line") {
+      gl.uniform4f(p.uniforms.u_selection!, ...rgbaFloat(this.theme.selection));
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, LINE_VERTICES, count);
+    } else {
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
+    }
     if (first > 0) this.pointAttributes(layer, 0);
     gl.bindVertexArray(null);
   }
 
-  private layer(kind: "rect" | "glyph", inst: Instances, old?: Layer): Layer {
+  private programOf(kind: Layer["kind"]): Program {
+    return kind === "rect" ? this.rectProgram : kind === "glyph" ? this.glyphProgram : this.lineProgram;
+  }
+
+  private layer(kind: Layer["kind"], inst: Instances, old?: Layer): Layer {
     const gl = this.gl;
     const layer = old ?? { buffer: gl.createBuffer()!, vao: gl.createVertexArray()!, count: 0, kind };
     gl.bindBuffer(gl.ARRAY_BUFFER, layer.buffer);
     gl.bufferData(gl.ARRAY_BUFFER, inst.bytes, gl.STATIC_DRAW);
     layer.count = inst.count;
     gl.bindVertexArray(layer.vao);
-    const p = kind === "rect" ? this.rectProgram : this.glyphProgram;
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.corners);
-    gl.enableVertexAttribArray(p.attribs.a_corner!);
-    gl.vertexAttribPointer(p.attribs.a_corner!, 2, gl.FLOAT, false, 0, 0);
+    if (kind !== "line") {
+      const p = this.programOf(kind);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.corners);
+      gl.enableVertexAttribArray(p.attribs.a_corner!);
+      gl.vertexAttribPointer(p.attribs.a_corner!, 2, gl.FLOAT, false, 0, 0);
+    }
     this.pointAttributes(layer, 0);
     gl.bindVertexArray(null);
     return layer;
@@ -311,6 +458,16 @@ export class Renderer {
       attrib(gl, a.a_stroke!, 4, gl.UNSIGNED_BYTE, true, stride, o + 20);
       attrib(gl, a.a_radius!, 1, gl.FLOAT, false, stride, o + 24);
       attribInt(gl, a.a_slot!, 1, gl.UNSIGNED_INT, stride, o + 28);
+    } else if (layer.kind === "line") {
+      const a = this.lineProgram.attribs;
+      const stride = LINE_WORDS * 4;
+      const o = first * stride;
+      attribInt(gl, a.a_slotA!, 1, gl.UNSIGNED_INT, stride, o);
+      attrib(gl, a.a_rowA!, 1, gl.FLOAT, false, stride, o + 4);
+      attribInt(gl, a.a_slotB!, 1, gl.UNSIGNED_INT, stride, o + 8);
+      attrib(gl, a.a_rowB!, 1, gl.FLOAT, false, stride, o + 12);
+      attrib(gl, a.a_color!, 4, gl.UNSIGNED_BYTE, true, stride, o + 16);
+      attribInt(gl, a.a_flags!, 1, gl.UNSIGNED_INT, stride, o + 20);
     } else {
       const a = this.glyphProgram.attribs;
       const stride = GLYPH_WORDS * 4;
