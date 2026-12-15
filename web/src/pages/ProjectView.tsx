@@ -23,12 +23,11 @@ import {
   updateProject,
 } from "../api/projects";
 import { getShareToken } from "../api/shareToken";
-import type { Diagnostic } from "../model";
-import { EditTextModal } from "../project/EditTextModal";
+import { type EditorDoc, useEditorPane } from "../editor/useEditorPane";
 import { FileList } from "../project/FileList";
 import { HistoryPanel } from "../project/HistoryPanel";
 import { PublishModal } from "../project/PublishModal";
-import { type LayoutSaver, type SaveState, createLayoutSaver } from "../project/layoutSaver";
+import { type FileSaveState, type FileSaver, createFileSaver } from "../project/fileSaver";
 import { validatePath } from "../project/paths";
 import { ShareDialog } from "../project/ShareDialog";
 import { Link, navigate, revisionPath } from "../router";
@@ -41,15 +40,14 @@ import type { Env } from "../ui/env";
 import { useViewer } from "../viewer/useViewer";
 import { ViewerShell } from "../viewer/ViewerShell";
 
-/** The open file: its version (bumped by every save) and the layout saver bound to it. */
+/** The open file: its version (bumped by every save) and the saver (text + layout) bound to it. */
 interface FileCtx {
   file: FileFull;
   ver: { v: number };
-  saver: LayoutSaver;
-  text: string;
+  saver: FileSaver;
 }
 
-type Dialog = { kind: "publish" } | { kind: "restore"; number: number } | { kind: "share" } | { kind: "edit" } | { kind: "new" } | { kind: "rename"; file: FileInfo } | { kind: "delete"; file: FileInfo };
+type Dialog = { kind: "publish" } | { kind: "restore"; number: number } | { kind: "share" } | { kind: "new" } | { kind: "rename"; file: FileInfo } | { kind: "delete"; file: FileInfo };
 
 interface Props {
   project: Project;
@@ -78,7 +76,7 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
     conflictRef.current = v;
     setConflictState(v);
   };
-  const [saveState, setSaveState] = useState<SaveState>("idle");
+  const [saveState, setSaveState] = useState<FileSaveState>("idle");
   const [saveError, setSaveError] = useState<string | null>(null);
   const [files, setFiles] = useState<FileInfo[] | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
@@ -95,9 +93,25 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
 
   // Viewers and commenters can move tables, but nothing is saved.
   const viewer = useViewer(env.theme.effective, (json) => {
-    if (canEditRef.current && !conflictRef.current) cur.current?.saver.schedule(json);
+    if (canEditRef.current) cur.current?.saver.scheduleLayout(json);
   });
-  const { open: openInViewer, clear: clearViewer, setSidebarOpen } = viewer;
+  const { open: openInViewer, clear: clearViewer0, setSidebarOpen } = viewer;
+
+  // The source shown in the code editor: the open file (editable for editors) or a revision (always read-only).
+  const [doc, setDoc] = useState<EditorDoc | null>(null);
+  const docSeq = useRef(0);
+  const clearViewer = useCallback(() => {
+    clearViewer0();
+    setDoc(null);
+  }, [clearViewer0]);
+  const editor = useEditorPane({
+    viewer,
+    theme: env.theme.effective,
+    doc,
+    readOnly: !canEdit || revision !== null,
+    onEdit: (get) => cur.current?.saver.scheduleText(get),
+    onSave: () => void cur.current?.saver.flush(),
+  });
 
   const refreshFiles = useCallback(async () => {
     const list = await listFiles(pid);
@@ -120,29 +134,30 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
     }
   }, [fileId, files, pid, clearViewer, readOnly]);
 
-  /** Makes `f` the open file: a saver for its layout, then the canvas. */
+  /** Makes `f` the open file: a saver for its text and layout, then the editor and the canvas. */
   const install = useCallback(
     async (f: FileFull, keepView: boolean) => {
       const ver = { v: f.version };
-      const ctx: FileCtx = { file: f, ver, text: f.text, saver: null as unknown as LayoutSaver };
-      ctx.saver = createLayoutSaver({
-        save: async (layout) => {
-          const r = await saveFile(pid, f.id, { layout, base_version: ver.v });
+      const ctx: FileCtx = { file: f, ver, saver: null as unknown as FileSaver };
+      ctx.saver = createFileSaver({
+        save: async (body) => {
+          const r = await saveFile(pid, f.id, { ...body, base_version: ver.v });
           ver.v = r.version;
         },
+        isConflict: (e) => e instanceof ApiError && e.status === 409,
         onState: (s, err) => {
           if (cur.current !== ctx) return;
           setSaveState(s);
+          setConflict(s === "conflict");
           if (s === "saved") refreshRef.current();
-          if (s !== "error") return setSaveError(null);
-          if (err instanceof ApiError && err.status === 409) setConflict(true);
-          else setSaveError(errorMessage(err));
+          setSaveError(s === "error" ? errorMessage(err) : null);
         },
       });
       cur.current = ctx;
       setConflict(false);
       setSaveState("idle");
       setSaveError(null);
+      setDoc({ key: ++docSeq.current, text: f.text });
       await openInViewer(f.text, f.layout, { keepView });
     },
     [pid, openInViewer],
@@ -196,6 +211,7 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
       }
       const f = await getRevisionFile(pid, revNumber, path);
       if (cancelled) return;
+      setDoc({ key: `r${revNumber}:${path}`, text: f.text });
       await openInViewer(f.text, f.layout, { keepView: false });
     })()
       .catch((e: unknown) => {
@@ -209,25 +225,41 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
     };
   }, [pid, revNumber, revPath, user?.id, openInViewer, clearViewer]);
 
-  // A last layout save as the page goes away; `keepalive` lets the request outlive it.
+  // A last save as the page goes away (`keepalive` lets the request outlive it); and a warning when leaving with
+  // unsaved changes.
   useEffect(() => {
     const onHide = () => {
       const c = cur.current;
-      const layout = c?.saver.takePending();
-      if (c && layout != null && canEditRef.current && !conflictRef.current) {
-        saveFile(pid, c.file.id, { layout, base_version: c.ver.v }, { keepalive: true }).catch(() => {});
+      if (!c || !canEditRef.current) return;
+      let body = null;
+      try {
+        body = c.saver.takePending();
+      } catch {
+        return; // the editor is gone
+      }
+      if (body) saveFile(pid, c.file.id, { ...body, base_version: c.ver.v }, { keepalive: true }).catch(() => {});
+    };
+    const onUnload = (e: BeforeUnloadEvent) => {
+      if (canEditRef.current && cur.current?.saver.unsaved) {
+        e.preventDefault();
+        e.returnValue = "";
       }
     };
     window.addEventListener("pagehide", onHide);
-    return () => window.removeEventListener("pagehide", onHide);
+    window.addEventListener("beforeunload", onUnload);
+    return () => {
+      window.removeEventListener("pagehide", onHide);
+      window.removeEventListener("beforeunload", onUnload);
+    };
   }, [pid]);
 
+  /** "Reload (discard my changes)": takes the server's version of the file. */
   const reload = async () => {
     const c = cur.current;
     if (!c) return;
-    c.saver.cancel();
     try {
       const f = await getFile(pid, c.file.id);
+      c.saver.discard();
       await install(f, true);
       refreshFiles().catch(() => {});
     } catch (e) {
@@ -235,23 +267,16 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
     }
   };
 
-  /** Saves new text (after pending layout saves, so the version is current) and re-renders with the same layout. */
-  const saveText = async (text: string): Promise<Diagnostic[]> => {
+  /** "Overwrite": takes the server's current version number and sends my changes on top of it. */
+  const overwrite = async () => {
     const c = cur.current;
-    if (!c) throw new Error("No file is open");
-    await c.saver.flush();
-    if (conflictRef.current) throw new Error("This file was changed elsewhere. Reload it first.");
+    if (!c) return;
     try {
-      const r = await saveFile(pid, c.file.id, { text, base_version: c.ver.v });
-      c.ver.v = r.version;
-      c.text = text;
-      const layout = await viewer.currentLayout();
-      void viewer.open(text, layout, { keepView: true });
-      onRefresh();
-      return r.diagnostics ?? [];
+      const f = await getFile(pid, c.file.id);
+      c.ver.v = f.version;
+      await c.saver.resume();
     } catch (e) {
-      if (e instanceof ApiError && e.status === 409) setConflict(true);
-      throw e;
+      setFileError(errorMessage(e));
     }
   };
 
@@ -302,6 +327,7 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
 
   const { schema } = viewer;
   const diagnostics = schema?.diagnostics ?? [];
+  const sourceReadOnly = !canEdit || readOnly;
   const activeId = fileId ?? files?.[0]?.id ?? null;
   const shownError = fileError ?? viewer.error;
 
@@ -344,7 +370,15 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
               Join project
             </button>
           )}
-          {canEdit && !readOnly && schema && <button onClick={() => setDialog({ kind: "edit" })}>Edit text</button>}
+          {doc && (
+            <button
+              aria-pressed={editor.open}
+              title={`${editor.open ? "Hide" : "Show"} the source${sourceReadOnly ? " (read only)" : ""} (${/Mac/.test(navigator.userAgent) ? "⌘E" : "Ctrl+E"})`}
+              onClick={editor.toggle}
+            >
+              Editor
+            </button>
+          )}
           {canEdit && !readOnly && (
             <button
               className={project.has_unpublished_changes ? "primary" : undefined}
@@ -402,10 +436,12 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
       sidebarBottom={
         diagOpen && diagnostics.length > 0 ? (
           <div className="diag-panel">
-            <DiagnosticList items={diagnostics} />
+            <DiagnosticList items={diagnostics} onPick={doc ? editor.gotoDiagnostic : undefined} />
           </div>
         ) : null
       }
+      editor={editor.pane}
+      editorOpen={editor.open}
       overlay={
         <>
           {revision && (
@@ -434,7 +470,10 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
           {conflict && !readOnly && (
             <div className="banner" role="alert">
               <span>This file was changed elsewhere.</span>
-              <button onClick={() => void reload()}>Reload</button>
+              <button onClick={() => void reload()}>Reload (discard my changes)</button>
+              <button className="plain" onClick={() => void overwrite()}>
+                Overwrite
+              </button>
             </div>
           )}
           {!readOnly && files && files.length === 0 && !fileId && <div className="canvas-note">This project has no files{canEdit ? " yet." : "."}</div>}
@@ -466,9 +505,6 @@ export function ProjectView({ project, fileId, revision, env, onProject, onRefre
       )}
       {dialog?.kind === "share" && (
         <ShareDialog project={project} user={user} onClose={() => setDialog(null)} onChanged={onRefresh} />
-      )}
-      {dialog?.kind === "edit" && cur.current && (
-        <EditTextModal initial={cur.current.text} onSave={saveText} onClose={() => setDialog(null)} />
       )}
       {dialog?.kind === "new" && (
         <TextPromptModal
@@ -555,8 +591,9 @@ function RevisionFiles({ projectId, number, rev, active }: { projectId: string; 
   );
 }
 
-function SaveIndicator({ state, error }: { state: SaveState; error: string | null }) {
+function SaveIndicator({ state, error }: { state: FileSaveState; error: string | null }) {
   if (state === "error" && error) return <span className="error ellipsis">Save failed: {error}</span>;
+  if (state === "dirty" || state === "conflict") return <span className="muted save-state dirty">Unsaved changes</span>;
   if (state === "saving") return <span className="muted save-state">Saving…</span>;
   if (state === "saved") return <span className="muted save-state">Saved</span>;
   return null;

@@ -826,18 +826,6 @@ ul.diagnostics li.warning .code {
   flex-direction: column;
   gap: 4px;
 }
-textarea.editor {
-  flex: 1;
-  min-height: 0;
-  resize: none;
-  background: var(--field);
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  padding: 8px;
-  tab-size: 2;
-  white-space: pre;
-}
 .diag-result {
   max-height: 25%;
   overflow-y: auto;
@@ -980,4 +968,135 @@ ul.revisions li.active {
   background: transparent;
   color: var(--text);
   border: 1px solid var(--border);
+}
+
+/* Code editor */
+.workspace {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+.workspace > .canvas-wrap {
+  flex: 1 1 0;
+}
+.editor-col {
+  flex: none;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+.splitter {
+  flex: none;
+  width: 5px;
+  margin: 0 -2px;
+  z-index: 2;
+  cursor: col-resize;
+  background: var(--border);
+  background-clip: content-box;
+  padding: 0 2px;
+  touch-action: none;
+}
+.splitter:hover {
+  background-color: var(--accent);
+}
+.editor-pane {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--field);
+}
+.editor-toolbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+}
+.editor-toolbar button {
+  background: var(--field);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 8px;
+  cursor: pointer;
+}
+.editor-toolbar button:hover {
+  background: var(--hover);
+}
+.editor-host {
+  flex: 1;
+  min-height: 0;
+}
+.editor-host .cm-editor {
+  height: 100%;
+}
+.editor-toast {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+  z-index: 5;
+}
+.quick-pick {
+  position: absolute;
+  top: 40px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(460px, 92%);
+  z-index: 6;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+  overflow: hidden;
+}
+.quick-pick input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 10px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--field);
+  outline: none;
+}
+.quick-pick ul {
+  max-height: 300px;
+  overflow: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.quick-pick li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 3px 10px;
+  cursor: pointer;
+}
+.quick-pick li.active {
+  background: var(--selected);
+}
+.banner .muted {
+  color: var(--muted);
+}
+.save-state.dirty {
+  color: var(--muted);
+}
+.editor-col[hidden],
+.splitter[hidden] {
+  display: none;
+}
+ul.diagnostics li.clickable {
+  cursor: pointer;
+}
+ul.diagnostics li.clickable:hover {
+  background: var(--hover);
 }

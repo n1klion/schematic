@@ -10,6 +10,9 @@ import { buildSearchIndex } from "../ui/searchIndex";
 // One worker per tab; it lives as long as the page.
 const worker = new SchemaWorker();
 
+/** Formats schema text in the worker; rejects when the text has syntax errors. */
+export const formatSchema = (text: string) => worker.call("format", { text }).then((r) => r.text);
+
 const themes = { light, dark };
 /** Width of the inspector column, CSS px (keep in sync with styles.css). */
 const INSPECTOR_WIDTH = 320;
@@ -35,6 +38,10 @@ export function useViewer(effective: "light" | "dark", onLayout?: (layoutJson: s
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const viewRef = useRef<View | null>(null);
   const [schema, setSchema] = useState<Schema | null>(null);
+  /** The text `schema` was parsed from. */
+  const [source, setSource] = useState("");
+  const schemaRef = useRef<Schema | null>(null);
+  schemaRef.current = schema;
   const [timings, setTimings] = useState<Record<string, number>>({});
   const [error, setError] = useState<string | null>(null);
   /** Selected tables (schema indices) and the selected relationship (schema ref index). */
@@ -110,7 +117,16 @@ export function useViewer(effective: "light" | "dark", onLayout?: (layoutJson: s
   const open = useCallback(
     async (text: string, layoutJson: string, opts?: OpenOptions): Promise<boolean> => {
       const seq = ++openSeq.current;
-      const keep = opts?.keepView ? { camera: viewRef.current?.camera, diagram: layout.current.diagram } : null;
+      const view0 = viewRef.current;
+      const prev = schemaRef.current;
+      const keep = opts?.keepView
+        ? {
+            camera: view0?.camera,
+            diagram: layout.current.diagram,
+            // the selected tables by id: their indices change when the text does
+            selected: prev ? Array.from(view0?.selected ?? [], (s) => prev.tables[tablesRef.current[s]!]?.id) : [],
+          }
+        : null;
       layout.current = { json: layoutJson, diagram: keep?.diagram ?? "", pending: Promise.resolve() };
       switchSeq.current++;
       if (!keep) {
@@ -135,8 +151,15 @@ export function useViewer(effective: "light" | "dark", onLayout?: (layoutJson: s
           view.camera = keep.camera;
           view.invalidate();
         }
+        if (keep && keep.selected.length > 0) {
+          const ids = new Set(keep.selected);
+          const slots: number[] = [];
+          placed.tables.forEach((t, slot) => ids.has(schema.tables[t]?.id) && slots.push(slot));
+          view.select(slots);
+        }
         const t5 = performance.now();
         setSchema(schema);
+        setSource(text);
         setTimings({ ...opts?.timings, ...wt, json, load: t2 - t1, measure: t3 - t2 - json, place: t4 - t3, scene: t5 - t4 });
         setError(null);
         return true;
@@ -153,6 +176,7 @@ export function useViewer(effective: "light" | "dark", onLayout?: (layoutJson: s
     openSeq.current++;
     layout.current = { json: "", diagram: "", pending: Promise.resolve() };
     setSchema(null);
+    setSource("");
     setSelected([]);
     setSelRef(null);
   }, []);
@@ -192,6 +216,12 @@ export function useViewer(effective: "light" | "dark", onLayout?: (layoutJson: s
     view.focus([slot], inspectorOpenRef.current ? 0 : INSPECTOR_WIDTH);
   }, []);
 
+  /** Selects one table on the canvas without moving the camera. */
+  const highlight = useCallback((table: number) => {
+    const slot = slotOf.current.get(table);
+    if (slot !== undefined) viewRef.current?.select([slot]);
+  }, []);
+
   const leaveSearch = useCallback(() => viewRef.current?.canvas.focus(), []);
 
   useEffect(() => {
@@ -199,6 +229,8 @@ export function useViewer(effective: "light" | "dark", onLayout?: (layoutJson: s
       const t = e.target;
       const typing = t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement;
       const plain = !e.metaKey && !e.ctrlKey && !e.altKey;
+      // Inside the code editor ⌘F is the editor's own search.
+      if (e.defaultPrevented || e.shiftKey || (t instanceof Element && t.closest(".cm-editor"))) return;
       if (((e.metaKey || e.ctrlKey) && e.code === "KeyF") || (e.key === "/" && plain && !typing)) {
         e.preventDefault();
         setSidebarOpen(true);
@@ -212,6 +244,7 @@ export function useViewer(effective: "light" | "dark", onLayout?: (layoutJson: s
   return {
     canvasRef,
     schema,
+    source,
     timings,
     error,
     setError,
@@ -230,6 +263,7 @@ export function useViewer(effective: "light" | "dark", onLayout?: (layoutJson: s
     currentLayout,
     switchDiagram,
     pick,
+    highlight,
     leaveSearch,
   };
 }

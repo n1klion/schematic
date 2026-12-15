@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type PointerEvent, type ReactNode, useRef, useState } from "react";
 import { Inspector } from "../ui/Inspector";
 import { Sidebar } from "../ui/Sidebar";
 import type { Viewer } from "./useViewer";
@@ -13,14 +13,47 @@ interface Props {
   sidebarBottom?: ReactNode;
   /** Replaces the inspector in the right column (the revision history). */
   panel?: ReactNode;
+  /** The code editor, shown left of the canvas with a draggable splitter. */
+  editor?: ReactNode;
+  /** The editor column is shown (the editor stays mounted while hidden). */
+  editorOpen?: boolean;
   /** Overlays on the canvas (banners, empty states). */
   overlay?: ReactNode;
   /** Modals and other siblings of the layout. */
   children?: ReactNode;
 }
 
-/** The viewer layout: header | sidebar | canvas | inspector. */
-export function ViewerShell({ viewer: v, header, sidebarTop, sidebarBottom, panel, overlay, children }: Props) {
+const WIDTH_KEY = "schematic.editor.width";
+const MIN_EDITOR = 280;
+
+const storedWidth = () => {
+  const n = Number(localStorage.getItem(WIDTH_KEY));
+  return Number.isFinite(n) && n >= MIN_EDITOR ? n : 520;
+};
+
+/** The viewer layout: header | sidebar | [editor | canvas] | inspector. */
+export function ViewerShell({ viewer: v, header, sidebarTop, sidebarBottom, panel, editor, editorOpen, overlay, children }: Props) {
+  const [width, setWidth] = useState(storedWidth);
+  const work = useRef<HTMLDivElement>(null);
+  const drag = (e: PointerEvent<HTMLDivElement>) => {
+    const box = work.current!.getBoundingClientRect();
+    const el = e.currentTarget;
+    el.setPointerCapture(e.pointerId);
+    let w = width;
+    const move = (ev: globalThis.PointerEvent) => {
+      w = Math.round(Math.max(MIN_EDITOR, Math.min(ev.clientX - box.left, box.width - 160)));
+      setWidth(w);
+    };
+    const up = () => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+      localStorage.setItem(WIDTH_KEY, String(w));
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+  };
   const classes = ["app", v.sidebarOpen ? "" : "sidebar-closed", v.inspectorOpen || panel ? "inspector-open" : ""];
   return (
     <div className={classes.join(" ").trim()}>
@@ -51,10 +84,20 @@ export function ViewerShell({ viewer: v, header, sidebarTop, sidebarBottom, pane
           {sidebarBottom}
         </div>
       </aside>
-      <main className="canvas-wrap">
-        <canvas ref={v.canvasRef} className="diagram" />
-        {overlay}
-      </main>
+      <div className="workspace" ref={work}>
+        {editor && (
+          <>
+            <div className="editor-col" style={{ width }} hidden={!editorOpen}>
+              {editor}
+            </div>
+            <div className="splitter" hidden={!editorOpen} role="separator" aria-orientation="vertical" title="Drag to resize" onPointerDown={drag} />
+          </>
+        )}
+        <main className="canvas-wrap">
+          <canvas ref={v.canvasRef} className="diagram" />
+          {overlay}
+        </main>
+      </div>
       <aside className="inspector">
         {panel ??
           (v.schema && v.inspectorOpen && (

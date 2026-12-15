@@ -49,6 +49,9 @@ export interface Column {
   embed: number | null;
   enum_type: number | null;
   options: Opt[];
+  /** Byte offsets into the source text (absent in hand-made test models). */
+  span?: Span;
+  name_span?: Span;
 }
 
 export interface Index {
@@ -74,6 +77,8 @@ export interface Table {
   owner: [number, number] | null;
   options: Opt[];
   span: Span;
+  /** The table name (a byte range of the source). */
+  name_span?: Span;
 }
 
 export interface Endpoint {

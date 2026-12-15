@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { examples } from "../examples";
+import { type EditorDoc, useEditorPane } from "../editor/useEditorPane";
 import { ThemeToggle } from "../ui/ThemeToggle";
 import { AuthMenu } from "../ui/AuthMenu";
 import type { Env } from "../ui/env";
@@ -14,13 +15,18 @@ export function ExamplesPage({ env }: { env: Env }) {
   const v = useViewer(env.theme.effective);
   const [name, setName] = useState(src ?? "shop-postgres");
   const { open, setError } = v;
+  // The source is shown read-only next to the diagram.
+  const [doc, setDoc] = useState<EditorDoc | null>(null);
+  const editor = useEditorPane({ viewer: v, theme: env.theme.effective, doc, readOnly: true });
 
   useEffect(() => {
     let cancelled = false;
     const t0 = performance.now();
     (async () => {
       const text = name === src ? await (await fetch(src)).text() : (examples[name] ?? "");
-      if (!cancelled) await open(text, "", { timings: { fetch: performance.now() - t0 } });
+      if (cancelled) return;
+      setDoc({ key: name, text });
+      await open(text, "", { timings: { fetch: performance.now() - t0 } });
     })().catch((e: Error) => !cancelled && setError(e.message));
     return () => {
       cancelled = true;
@@ -31,6 +37,8 @@ export function ExamplesPage({ env }: { env: Env }) {
   return (
     <ViewerShell
       viewer={v}
+      editor={editor.pane}
+      editorOpen={editor.open}
       header={
         <>
           <Link to="/" className="brand">
@@ -48,6 +56,11 @@ export function ExamplesPage({ env }: { env: Env }) {
                 .map(([k, t]) => `${k} ${t.toFixed(1)} ms`)
                 .join(" · ")}
             </span>
+          )}
+          {doc && (
+            <button aria-pressed={editor.open} title="Show the source (read only)" onClick={editor.toggle}>
+              Editor
+            </button>
           )}
           {selected.length > 0 && <span data-testid="selection">{selected.length} selected</span>}
           {error && <span className="error">{error}</span>}
