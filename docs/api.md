@@ -53,8 +53,12 @@ A stale `base_version` adds `"current_version": N` to the error object.
 
 // GET /api/projects/{id}
 { "id": "019...", "name": "Shop", "description": "", "role": "viewer",
-  "created_at": "...", "updated_at": "..." }
+  "created_at": "...", "updated_at": "...",
+  "latest_revision": 3, "has_unpublished_changes": true }
 ```
+
+`latest_revision` is the newest revision number or `null`. `has_unpublished_changes` is true when the draft differs
+from the latest revision (paths, texts or layouts), or, with no revision yet, when some file has non-empty text.
 
 ## Files
 
@@ -87,6 +91,39 @@ format accepts. `diagnostics` is the parser output for the saved text, so agents
 { "error": { "code": "conflict", "message": "the file was changed by someone else: current version is 4",
              "current_version": 4 } }
 ```
+
+## Revisions
+
+The files hold the draft. Publishing snapshots all draft files into a numbered, immutable revision (1, 2, ...).
+Contents are stored once per SHA-256, so unchanged files cost nothing on the next publish.
+
+| Method and path                                          | Role   | Body / result                                         |
+| -------------------------------------------------------- | ------ | ----------------------------------------------------- |
+| `POST /api/projects/{id}/revisions`                      | editor | `{message}` (trimmed, 1 to 500 chars) -> 201 revision |
+| `GET /api/projects/{id}/revisions?before=&limit=`        | viewer | newest first; `limit` 1..=200 (default 50); `before` is a revision number (exclusive) |
+| `GET /api/projects/{id}/revisions/{number}`              | viewer | revision with `files: [{path, size}]` (size in bytes) |
+| `GET /api/projects/{id}/revisions/{number}/file?path=`   | viewer | `{path, text, layout, diagnostics}`; 404 for an unknown path |
+| `GET /api/projects/{id}/revisions/{number}/diff?against=`| viewer | per-path changes, see below                           |
+| `POST /api/projects/{id}/revisions/{number}/restore`     | editor | replaces the draft files, creates no revision -> `[file]` |
+
+A revision is `{number, message, created_by: {id, name} | null, created_at, summary: {added, removed, changed}}`;
+`summary` counts paths against the previous revision (all paths are added in revision 1). Publishing is serialized
+per project; when the draft equals the latest revision it is a 409 `nothing to publish`.
+
+`diff` lists what takes the `against` side to this revision: `against` is a revision number, `draft` or `previous`
+(the default; empty for revision 1). With `draft` it is therefore what restoring this revision would change.
+Unchanged paths are omitted.
+
+```json
+{ "files": [{ "path": "schema.schm", "status": "changed", "layout_changed": false,
+    "changes": [{ "display": "→ column d.users.mail → d.users.email", "kind": "renamed", "object": "column",
+                  "id": "d.users.email", "renamed_from": "d.users.mail" }] }] }
+```
+
+`status` is `added`, `removed` or `changed`. Each change is the core `Change` JSON plus a `display` line.
+
+`restore` updates the files whose text or layout differ (their `version` increases), creates the missing paths,
+deletes paths that are not in the revision, and returns the new file list (same shape as `GET .../files`).
 
 ## Members
 

@@ -3,6 +3,7 @@ mod files;
 mod health;
 mod members;
 mod projects;
+mod revisions;
 mod share;
 
 use axum::routing::get;
@@ -19,6 +20,7 @@ pub fn api() -> Router<AppState> {
         .nest("/auth", auth::routes())
         .nest("/projects", projects::routes())
         .nest("/projects/{id}/files", files::routes())
+        .nest("/projects/{id}/revisions", revisions::routes())
         .nest("/projects/{id}/members", members::routes())
         .nest("/projects/{id}/share-links", share::link_routes())
         .nest("/share", share::routes())

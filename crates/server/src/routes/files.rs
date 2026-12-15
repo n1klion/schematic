@@ -73,14 +73,14 @@ fn validate_layout(layout: &str) -> Result<(), ApiError> {
 }
 
 /// Parses the text off the async threads (a large schema takes a while) and returns the diagnostics as JSON.
-async fn diagnostics(text: String) -> Result<Value, ApiError> {
+pub(super) async fn diagnostics(text: String) -> Result<Value, ApiError> {
     tokio::task::spawn_blocking(move || serde_json::to_value(&schematic_core::parse(&text).diagnostics))
         .await
         .map_err(|e| ApiError::Internal(e.into()))?
         .map_err(|e| ApiError::Internal(e.into()))
 }
 
-fn rfc3339(t: OffsetDateTime) -> String {
+pub(super) fn rfc3339(t: OffsetDateTime) -> String {
     t.format(&time::format_description::well_known::Rfc3339).unwrap_or_default()
 }
 

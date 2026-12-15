@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isPlainClick, matchRoute } from "./router";
+import { isPlainClick, matchRoute, revisionPath } from "./router";
 
 describe("matchRoute", () => {
   it("matches the static routes", () => {
@@ -11,6 +11,22 @@ describe("matchRoute", () => {
   it("extracts project and file ids", () => {
     expect(matchRoute("/p/abc")).toEqual({ name: "project", projectId: "abc", fileId: null });
     expect(matchRoute("/p/abc/f/def")).toEqual({ name: "project", projectId: "abc", fileId: "def" });
+  });
+
+  it("matches revisions, optionally with a file path", () => {
+    expect(matchRoute("/p/abc/r/3")).toEqual({ name: "revision", projectId: "abc", number: 3, path: null });
+    expect(matchRoute("/p/abc/r/12/f/schema.schm")).toEqual({ name: "revision", projectId: "abc", number: 12, path: "schema.schm" });
+    expect(matchRoute("/p/abc/r/3/f/billing%2Ftables.schm")).toMatchObject({ path: "billing/tables.schm" });
+    expect(matchRoute("/p/abc/r/3/f/billing/tables.schm")).toMatchObject({ path: "billing/tables.schm" });
+    for (const p of ["/p/abc/r", "/p/abc/r/0", "/p/abc/r/x", "/p/abc/r/-1", "/p/abc/r/3/f", "/p/abc/r/3/x/y", "/p/abc/r/3/4"]) {
+      expect(matchRoute(p)).toEqual({ name: "notFound" });
+    }
+  });
+
+  it("builds revision paths that match back", () => {
+    for (const path of [null, "schema.schm", "billing/tables.schm"]) {
+      expect(matchRoute(revisionPath("abc", 7, path))).toEqual({ name: "revision", projectId: "abc", number: 7, path });
+    }
   });
 
   it("extracts the share token and decodes it", () => {

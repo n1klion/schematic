@@ -22,7 +22,16 @@ export function App() {
     case "examples":
       return <ExamplesPage env={env} />;
     case "project":
-      return <ProjectPage projectId={route.projectId} fileId={route.fileId} env={env} />;
+      return <ProjectPage projectId={route.projectId} fileId={route.fileId} revision={null} env={env} />;
+    case "revision":
+      return (
+        <ProjectPage
+          projectId={route.projectId}
+          fileId={null}
+          revision={{ number: route.number, path: route.path }}
+          env={env}
+        />
+      );
     case "share":
       return <SharePage token={route.token} env={env} />;
     case "notFound":

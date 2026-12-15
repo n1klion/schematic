@@ -1,7 +1,7 @@
 //! Extractors that turn axum's plain-text rejections into the JSON error format.
 
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{FromRequest, FromRequestParts, Path, Request};
+use axum::extract::{FromRequest, FromRequestParts, Path, Query, Request};
 use axum::http::request::Parts;
 use serde::de::DeserializeOwned;
 
@@ -19,6 +19,20 @@ impl<T: DeserializeOwned + Send> FromRequestParts<AppState> for P<T> {
             .await
             .map(|Path(v)| Self(v))
             .map_err(|_| ApiError::not_found("not found"))
+    }
+}
+
+/// Query string; anything that does not parse is a 400.
+pub struct Q<T>(pub T);
+
+impl<T: DeserializeOwned + Send> FromRequestParts<AppState> for Q<T> {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
+        Query::<T>::from_request_parts(parts, state)
+            .await
+            .map(|Query(v)| Self(v))
+            .map_err(|e| ApiError::BadRequest(format!("query: {e}")))
     }
 }
 

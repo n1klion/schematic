@@ -7,6 +7,7 @@ export type Route =
   | { name: "home" }
   | { name: "examples" }
   | { name: "project"; projectId: string; fileId: string | null }
+  | { name: "revision"; projectId: string; number: number; path: string | null }
   | { name: "share"; token: string }
   | { name: "notFound" };
 
@@ -28,6 +29,13 @@ export function matchRoute(pathname: string): Route {
   if (a === "p" && b) {
     if (seg.length === 2) return { name: "project", projectId: b, fileId: null };
     if (seg.length === 4 && c === "f" && d) return { name: "project", projectId: b, fileId: d };
+    if (c === "r" && d && /^[1-9]\d{0,8}$/.test(d)) {
+      // `/p/:id/r/:n` or `/p/:id/r/:n/f/<path>`; the path may be one encoded segment or several.
+      if (seg.length === 4) return { name: "revision", projectId: b, number: Number(d), path: null };
+      if (seg.length >= 6 && seg[4] === "f") {
+        return { name: "revision", projectId: b, number: Number(d), path: seg.slice(5).join("/") };
+      }
+    }
   }
   return { name: "notFound" };
 }
@@ -74,4 +82,10 @@ export function Link({ to, replace, onClick, target, ...rest }: AnchorHTMLAttrib
       navigate(to, { replace });
     },
   });
+}
+
+/** The URL of a revision (optionally of one of its files) that `matchRoute` understands. */
+export function revisionPath(projectId: string, number: number, path?: string | null): string {
+  const base = `/p/${encodeURIComponent(projectId)}/r/${number}`;
+  return path ? `${base}/f/${encodeURIComponent(path)}` : base;
 }

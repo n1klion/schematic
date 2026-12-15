@@ -121,6 +121,9 @@ async fn show(
     let access = project_access(&state.db, id, user.as_ref(), token.as_deref()).await?;
     let mut value = serde_json::to_value(&access.project).map_err(|e| ApiError::Internal(e.into()))?;
     value["role"] = json!(access.role);
+    let (latest, unpublished) = super::revisions::status(&mut *state.db.acquire().await?, id).await?;
+    value["latest_revision"] = json!(latest);
+    value["has_unpublished_changes"] = json!(unpublished);
     Ok(Json(value))
 }
 

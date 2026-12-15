@@ -11,6 +11,8 @@ interface Props {
   sidebarTop?: ReactNode;
   /** Sidebar content below the table tree (diagnostics). */
   sidebarBottom?: ReactNode;
+  /** Replaces the inspector in the right column (the revision history). */
+  panel?: ReactNode;
   /** Overlays on the canvas (banners, empty states). */
   overlay?: ReactNode;
   /** Modals and other siblings of the layout. */
@@ -18,8 +20,8 @@ interface Props {
 }
 
 /** The viewer layout: header | sidebar | canvas | inspector. */
-export function ViewerShell({ viewer: v, header, sidebarTop, sidebarBottom, overlay, children }: Props) {
-  const classes = ["app", v.sidebarOpen ? "" : "sidebar-closed", v.inspectorOpen ? "inspector-open" : ""];
+export function ViewerShell({ viewer: v, header, sidebarTop, sidebarBottom, panel, overlay, children }: Props) {
+  const classes = ["app", v.sidebarOpen ? "" : "sidebar-closed", v.inspectorOpen || panel ? "inspector-open" : ""];
   return (
     <div className={classes.join(" ").trim()}>
       <header>
@@ -54,9 +56,10 @@ export function ViewerShell({ viewer: v, header, sidebarTop, sidebarBottom, over
         {overlay}
       </main>
       <aside className="inspector">
-        {v.schema && v.inspectorOpen && (
+        {panel ??
+          (v.schema && v.inspectorOpen && (
           <Inspector schema={v.schema} selected={v.selected} selectedRef={v.selRef} available={v.available} onSelectTable={v.pick} />
-        )}
+          ))}
       </aside>
       {children}
     </div>

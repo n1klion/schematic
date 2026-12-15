@@ -3,16 +3,21 @@ import { ApiError } from "../api/client";
 import {
   type FileFull,
   type FileInfo,
+  type RevisionDetail,
   type Project,
   type Role,
   atLeast,
   createFile,
   deleteFile,
   getFile,
+  getRevision,
+  getRevisionFile,
   joinShare,
   listFiles,
   listMembers,
+  publishRevision,
   renameFile,
+  restoreRevision,
   resolveShare,
   saveFile,
   updateProject,
@@ -21,10 +26,12 @@ import { getShareToken } from "../api/shareToken";
 import type { Diagnostic } from "../model";
 import { EditTextModal } from "../project/EditTextModal";
 import { FileList } from "../project/FileList";
+import { HistoryPanel } from "../project/HistoryPanel";
+import { PublishModal } from "../project/PublishModal";
 import { type LayoutSaver, type SaveState, createLayoutSaver } from "../project/layoutSaver";
 import { validatePath } from "../project/paths";
 import { ShareDialog } from "../project/ShareDialog";
-import { Link, navigate } from "../router";
+import { Link, navigate, revisionPath } from "../router";
 import { AuthMenu } from "../ui/AuthMenu";
 import { DiagnosticList } from "../ui/DiagnosticList";
 import { ConfirmModal, TextPromptModal } from "../ui/Modal";
@@ -42,11 +49,13 @@ interface FileCtx {
   text: string;
 }
 
-type Dialog = { kind: "share" } | { kind: "edit" } | { kind: "new" } | { kind: "rename"; file: FileInfo } | { kind: "delete"; file: FileInfo };
+type Dialog = { kind: "publish" } | { kind: "restore"; number: number } | { kind: "share" } | { kind: "edit" } | { kind: "new" } | { kind: "rename"; file: FileInfo } | { kind: "delete"; file: FileInfo };
 
 interface Props {
   project: Project;
   fileId: string | null;
+  /** A published revision shown read-only instead of the draft. */
+  revision: { number: number; path: string | null } | null;
   env: Env;
   onProject: (p: Project) => void;
   /** Re-fetch the project (its role may have changed). */
@@ -55,7 +64,7 @@ interface Props {
 
 const errorMessage = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong");
 
-export function ProjectView({ project, fileId, env, onProject, onRefresh }: Props) {
+export function ProjectView({ project, fileId, revision, env, onProject, onRefresh }: Props) {
   const { user } = env.auth;
   const pid = project.id;
   const canEdit = atLeast(project.role, "editor");
@@ -76,6 +85,13 @@ export function ProjectView({ project, fileId, env, onProject, onRefresh }: Prop
   const [loading, setLoading] = useState(false);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [diagOpen, setDiagOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyKey, setHistoryKey] = useState(0);
+  const [compareDraft, setCompareDraft] = useState<number | null>(null);
+  const [rev, setRev] = useState<RevisionDetail | null>(null);
+  const readOnly = revision !== null;
+  const refreshRef = useRef(onRefresh);
+  refreshRef.current = onRefresh;
 
   // Viewers and commenters can move tables, but nothing is saved.
   const viewer = useViewer(env.theme.effective, (json) => {
@@ -95,14 +111,14 @@ export function ProjectView({ project, fileId, env, onProject, onRefresh }: Prop
 
   // No file in the URL: open the first one; no files at all: an empty canvas.
   useEffect(() => {
-    if (fileId || !files) return;
+    if (fileId || !files || readOnly) return;
     const first = files[0];
     if (first) navigate(`/p/${pid}/f/${first.id}`, { replace: true });
     else {
       cur.current = null;
       clearViewer();
     }
-  }, [fileId, files, pid, clearViewer]);
+  }, [fileId, files, pid, clearViewer, readOnly]);
 
   /** Makes `f` the open file: a saver for its layout, then the canvas. */
   const install = useCallback(
@@ -117,6 +133,7 @@ export function ProjectView({ project, fileId, env, onProject, onRefresh }: Prop
         onState: (s, err) => {
           if (cur.current !== ctx) return;
           setSaveState(s);
+          if (s === "saved") refreshRef.current();
           if (s !== "error") return setSaveError(null);
           if (err instanceof ApiError && err.status === 409) setConflict(true);
           else setSaveError(errorMessage(err));
@@ -152,6 +169,45 @@ export function ProjectView({ project, fileId, env, onProject, onRefresh }: Prop
       cur.current = null;
     };
   }, [pid, fileId, user?.id, install, clearViewer]);
+
+  // A revision of the URL: read-only; `cur` stays null, so nothing is saved.
+  const revNumber = revision?.number ?? null;
+  const revPath = revision?.path ?? null;
+  useEffect(() => {
+    if (revNumber === null) {
+      setRev(null);
+      return;
+    }
+    let cancelled = false;
+    setFileError(null);
+    setLoading(true);
+    (async () => {
+      const detail = await getRevision(pid, revNumber);
+      if (cancelled) return;
+      setRev(detail);
+      const path = revPath ?? detail.files[0]?.path ?? null;
+      if (path === null) {
+        clearViewer();
+        return;
+      }
+      if (revPath === null) {
+        navigate(revisionPath(pid, revNumber, path), { replace: true });
+        return;
+      }
+      const f = await getRevisionFile(pid, revNumber, path);
+      if (cancelled) return;
+      await openInViewer(f.text, f.layout, { keepView: false });
+    })()
+      .catch((e: unknown) => {
+        if (cancelled) return;
+        setFileError(e instanceof ApiError && e.status === 404 ? "Revision or file not found." : errorMessage(e));
+        clearViewer();
+      })
+      .finally(() => !cancelled && setLoading(false));
+    return () => {
+      cancelled = true;
+    };
+  }, [pid, revNumber, revPath, user?.id, openInViewer, clearViewer]);
 
   // A last layout save as the page goes away; `keepalive` lets the request outlive it.
   useEffect(() => {
@@ -191,6 +247,7 @@ export function ProjectView({ project, fileId, env, onProject, onRefresh }: Prop
       c.text = text;
       const layout = await viewer.currentLayout();
       void viewer.open(text, layout, { keepView: true });
+      onRefresh();
       return r.diagnostics ?? [];
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) setConflict(true);
@@ -229,6 +286,20 @@ export function ProjectView({ project, fileId, env, onProject, onRefresh }: Prop
     }
   };
 
+  const publish = async (message: string) => {
+    // Pending layout saves first, so the snapshot has the layout as it looks on screen.
+    await cur.current?.saver.flush();
+    await publishRevision(pid, message);
+    setHistoryKey((k) => k + 1);
+    onRefresh();
+  };
+
+  const backToDraft = () => {
+    const path = rev?.files.find((f) => f.path === revPath)?.path ?? revPath;
+    const file = files?.find((f) => f.path === path);
+    navigate(file ? `/p/${pid}/f/${file.id}` : `/p/${pid}`);
+  };
+
   const { schema } = viewer;
   const diagnostics = schema?.diagnostics ?? [];
   const activeId = fileId ?? files?.[0]?.id ?? null;
@@ -263,7 +334,8 @@ export function ProjectView({ project, fileId, env, onProject, onRefresh }: Prop
               {diagnostics.length} {diagnostics.length === 1 ? "diagnostic" : "diagnostics"}
             </button>
           )}
-          {canEdit && <SaveIndicator state={saveState} error={saveError} />}
+          {canEdit && !readOnly && <SaveIndicator state={saveState} error={saveError} />}
+          <StatusText project={project} viewing={revision?.number ?? null} />
           {viewer.selected.length > 0 && <span data-testid="selection">{viewer.selected.length} selected</span>}
           {shownError && <span className="error ellipsis">{shownError}</span>}
           <span className="grow" />
@@ -272,22 +344,60 @@ export function ProjectView({ project, fileId, env, onProject, onRefresh }: Prop
               Join project
             </button>
           )}
-          {canEdit && schema && <button onClick={() => setDialog({ kind: "edit" })}>Edit text</button>}
+          {canEdit && !readOnly && schema && <button onClick={() => setDialog({ kind: "edit" })}>Edit text</button>}
+          {canEdit && !readOnly && (
+            <button
+              className={project.has_unpublished_changes ? "primary" : undefined}
+              disabled={!project.has_unpublished_changes}
+              title={
+                project.has_unpublished_changes
+                  ? "Publish the draft as a new revision"
+                  : project.latest_revision !== null
+                    ? `No changes since revision ${project.latest_revision}`
+                    : "Nothing to publish yet"
+              }
+              onClick={() => setDialog({ kind: "publish" })}
+            >
+              Publish
+            </button>
+          )}
+          <button aria-pressed={historyOpen} onClick={() => setHistoryOpen((o) => !o)}>
+            History
+          </button>
           {canEdit && <button onClick={() => setDialog({ kind: "share" })}>Share</button>}
           <ThemeToggle pref={env.theme.pref} onChange={env.theme.setPref} />
           <AuthMenu user={user} onUser={env.auth.setUser} onSignOut={env.auth.signOut} />
         </>
       }
       sidebarTop={
-        <FileList
-          projectId={pid}
-          files={files}
-          activeId={activeId}
-          canEdit={canEdit}
-          onNew={() => setDialog({ kind: "new" })}
-          onRename={(file) => setDialog({ kind: "rename", file })}
-          onDelete={(file) => setDialog({ kind: "delete", file })}
-        />
+        revision ? (
+          <RevisionFiles projectId={pid} number={revision.number} rev={rev} active={revPath} />
+        ) : (
+          <FileList
+            projectId={pid}
+            files={files}
+            activeId={activeId}
+            canEdit={canEdit}
+            onNew={() => setDialog({ kind: "new" })}
+            onRename={(file) => setDialog({ kind: "rename", file })}
+            onDelete={(file) => setDialog({ kind: "delete", file })}
+          />
+        )
+      }
+      panel={
+        historyOpen ? (
+          <HistoryPanel
+            projectId={pid}
+            refreshKey={historyKey}
+            active={revision?.number ?? null}
+            compareWithDraft={compareDraft}
+            onCloseCompare={() => setCompareDraft(null)}
+            onClose={() => {
+              setHistoryOpen(false);
+              setCompareDraft(null);
+            }}
+          />
+        ) : undefined
       }
       sidebarBottom={
         diagOpen && diagnostics.length > 0 ? (
@@ -298,17 +408,62 @@ export function ProjectView({ project, fileId, env, onProject, onRefresh }: Prop
       }
       overlay={
         <>
-          {conflict && (
+          {revision && (
+            <div className="banner revision-banner" role="status">
+              <span>
+                Viewing revision {revision.number}
+                {rev ? ` — ${rev.message}` : ""}
+              </span>
+              <button onClick={backToDraft}>Back to draft</button>
+              <button
+                className="plain"
+                onClick={() => {
+                  setHistoryOpen(true);
+                  setCompareDraft(revision.number);
+                }}
+              >
+                Compare with draft
+              </button>
+              {canEdit && (
+                <button className="plain" onClick={() => setDialog({ kind: "restore", number: revision.number })}>
+                  Restore this revision
+                </button>
+              )}
+            </div>
+          )}
+          {conflict && !readOnly && (
             <div className="banner" role="alert">
               <span>This file was changed elsewhere.</span>
               <button onClick={() => void reload()}>Reload</button>
             </div>
           )}
-          {files && files.length === 0 && !fileId && <div className="canvas-note">This project has no files{canEdit ? " yet." : "."}</div>}
+          {!readOnly && files && files.length === 0 && !fileId && <div className="canvas-note">This project has no files{canEdit ? " yet." : "."}</div>}
           {loading && !schema && <div className="canvas-note">Loading…</div>}
         </>
       }
     >
+      {dialog?.kind === "publish" && <PublishModal onPublish={publish} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "restore" && (
+        <ConfirmModal
+          title={`Restore revision ${dialog.number}`}
+          message={
+            <>
+              This replaces all draft files with the files of revision {dialog.number}: changed files get that text and
+              layout, missing files are created and files that are not in the revision are deleted. Unpublished changes
+              in the draft are lost. No new revision is created.
+            </>
+          }
+          confirmLabel="Restore"
+          onClose={() => setDialog(null)}
+          onConfirm={async () => {
+            await restoreRevision(pid, dialog.number);
+            await refreshFiles();
+            setCompareDraft(null);
+            onRefresh();
+            navigate(`/p/${pid}`);
+          }}
+        />
+      )}
       {dialog?.kind === "share" && (
         <ShareDialog project={project} user={user} onClose={() => setDialog(null)} onChanged={onRefresh} />
       )}
@@ -366,6 +521,37 @@ export function ProjectView({ project, fileId, env, onProject, onRefresh }: Prop
         />
       )}
     </ViewerShell>
+  );
+}
+
+function StatusText({ project, viewing }: { project: Project; viewing: number | null }) {
+  if (viewing !== null) return <span className="muted status-text">Revision {viewing}</span>;
+  if (project.has_unpublished_changes) return <span className="status-text unpublished">Draft · unpublished changes</span>;
+  if (project.latest_revision !== null) return <span className="muted status-text">Revision {project.latest_revision}</span>;
+  return null;
+}
+
+/** The files of the shown revision (read-only list). */
+function RevisionFiles({ projectId, number, rev, active }: { projectId: string; number: number; rev: RevisionDetail | null; active: string | null }) {
+  return (
+    <div className="files">
+      <div className="files-head">
+        <span>Files in revision {number}</span>
+      </div>
+      {rev === null ? (
+        <div className="list-note">Loading…</div>
+      ) : (
+        <ul className="plain">
+          {rev.files.map((f) => (
+            <li key={f.path} className={`file${f.path === active ? " active" : ""}`}>
+              <Link to={revisionPath(projectId, number, f.path)} className="ellipsis" title={f.path}>
+                {f.path}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 

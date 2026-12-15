@@ -28,6 +28,10 @@ export interface Project {
   role: Role;
   created_at: string;
   updated_at: string;
+  /** Number of the newest published revision, null before the first publish. */
+  latest_revision: number | null;
+  /** The draft differs from the latest revision. */
+  has_unpublished_changes: boolean;
 }
 
 export interface FileInfo {
@@ -71,6 +75,48 @@ export interface CreatedShareLink {
   role: Role;
   token: string;
   url_path: string;
+}
+
+export interface RevisionSummary {
+  added: number;
+  removed: number;
+  changed: number;
+}
+
+export interface Revision {
+  number: number;
+  message: string;
+  created_by: { id: string; name: string } | null;
+  created_at: string;
+  summary: RevisionSummary;
+}
+
+export interface RevisionDetail extends Revision {
+  files: { path: string; size: number }[];
+}
+
+export interface RevisionFile {
+  path: string;
+  text: string;
+  layout: string;
+  diagnostics: Diagnostic[];
+}
+
+export type ChangeKind = "added" | "removed" | "changed" | "renamed";
+export type DiffStatus = "added" | "removed" | "changed";
+
+export interface DiffChange {
+  display: string;
+  kind: ChangeKind;
+  object: string;
+  id: string;
+}
+
+export interface DiffFile {
+  path: string;
+  status: DiffStatus;
+  layout_changed: boolean;
+  changes: DiffChange[];
 }
 
 const enc = encodeURIComponent;
@@ -117,3 +163,21 @@ export const revokeShareLink = (id: string, linkId: string) => api<void>("DELETE
 export const resolveShare = (token: string) =>
   api<{ project: { id: string; name: string }; role: Role }>("GET", `/api/share/${enc(token)}`);
 export const joinShare = (token: string) => api<{ project_id: string; role: Role }>("POST", `/api/share/${enc(token)}/join`);
+
+// Revisions
+export const publishRevision = (id: string, message: string) =>
+  api<Revision>("POST", `${base(id)}/revisions`, { message });
+export const listRevisions = (id: string, opts?: { before?: number; limit?: number }) => {
+  const q = new URLSearchParams();
+  if (opts?.before !== undefined) q.set("before", String(opts.before));
+  if (opts?.limit !== undefined) q.set("limit", String(opts.limit));
+  const qs = q.toString();
+  return api<Revision[]>("GET", `${base(id)}/revisions${qs ? `?${qs}` : ""}`);
+};
+export const getRevision = (id: string, n: number) => api<RevisionDetail>("GET", `${base(id)}/revisions/${n}`);
+export const getRevisionFile = (id: string, n: number, path: string) =>
+  api<RevisionFile>("GET", `${base(id)}/revisions/${n}/file?path=${enc(path)}`);
+/** What takes `against` (a revision number, "draft" or "previous") to revision `n`. */
+export const getRevisionDiff = (id: string, n: number, against: number | "draft" | "previous" = "previous") =>
+  api<{ files: DiffFile[] }>("GET", `${base(id)}/revisions/${n}/diff?against=${against}`);
+export const restoreRevision = (id: string, n: number) => api<FileInfo[]>("POST", `${base(id)}/revisions/${n}/restore`);

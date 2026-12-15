@@ -9,11 +9,13 @@ import { ProjectView } from "./ProjectView";
 interface Props {
   projectId: string;
   fileId: string | null;
+  /** A published revision opened read-only (`/p/:id/r/:n`), instead of the draft. */
+  revision: { number: number; path: string | null } | null;
   env: Env;
 }
 
 /** `/p/:projectId[/f/:fileId]`: loads the project (and its role) and shows the viewer. */
-export function ProjectPage({ projectId, fileId, env }: Props) {
+export function ProjectPage({ projectId, fileId, revision, env }: Props) {
   const { ready, user } = env.auth;
   const [project, setProject] = useState<Project | null>(null);
   const [state, setState] = useState<"loading" | "ok" | "missing" | "error">("loading");
@@ -52,6 +54,7 @@ export function ProjectPage({ projectId, fileId, env }: Props) {
         key={projectId}
         project={project}
         fileId={fileId}
+        revision={revision}
         env={env}
         onProject={setProject}
         onRefresh={() => setTick((n) => n + 1)}
