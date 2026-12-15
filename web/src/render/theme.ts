@@ -1,6 +1,7 @@
 // Colors of the canvas. Values are CSS hex colors (#rgb, #rrggbb, #rrggbbaa).
 
 export interface Theme {
+  dark: boolean;
   background: string;
   card: string;
   border: string;
@@ -11,6 +12,15 @@ export interface Theme {
   kind: string;
   text: string;
   muted: string;
+  /** Hairlines between rows. */
+  divider: string;
+  /** Key icon of a primary key, link icon of a foreign key. */
+  pk: string;
+  fk: string;
+  /** Embedded-document fields and their types. */
+  embedded: string;
+  /** Card shadow opacity (0..1). */
+  shadow: number;
   group: string;
   /** Visual diff of a proposal: added, modified and removed tables. */
   diff: { added: string; modified: string; removed: string };
@@ -19,24 +29,34 @@ export interface Theme {
   header: Record<string, string>;
 }
 
+const NEUTRAL = "#5e6b7d";
+
 export const light: Theme = {
+  dark: false,
+  // Colors and the card look are ported from MongoGram's Theme.swift (light).
   background: "#f4f5f7",
   card: "#ffffff",
-  border: "#d3d7de",
+  border: "#dde1e6",
   selection: "#2f6feb",
   comment: "#d9480f",
   title: "#ffffff",
   kind: "#ffffffb3",
-  text: "#1f2328",
-  muted: "#6e7781",
+  text: "#1d2129",
+  muted: "#7a828e",
+  divider: "#eef0f3",
+  pk: "#d99a0b",
+  fk: "#5b8def",
+  embedded: "#0e8f7e",
+  shadow: 0.1,
   group: "#6e7781",
   diff: { added: "#1a9a47", modified: "#d08a00", removed: "#d1242f" },
-  line: { reference: "#8b949e", embedding: "#5f9e78", lineage: "#8a5cc4", crossDatabase: "#d97706" },
+  line: { reference: "#a3abb7", embedding: "#0e8f7ebf", lineage: "#8a5cc4", crossDatabase: "#d97706" },
+  /** Tables without a color of their own get the neutral header (MongoGram `Palette.neutral`). */
   header: {
-    postgres: "#336791",
-    mongodb: "#1f8a4c",
-    clickhouse: "#b7791f",
-    embed: "#5f9e78",
+    postgres: NEUTRAL,
+    mongodb: NEUTRAL,
+    clickhouse: NEUTRAL,
+    embed: NEUTRAL,
     view: "#6b55a8",
     materialized_view: "#8a5cc4",
     dictionary: "#2f7f8a",
@@ -44,18 +64,24 @@ export const light: Theme = {
 };
 
 export const dark: Theme = {
-  background: "#1b1d21",
-  card: "#25282d",
-  border: "#3a3f47",
+  dark: true,
+  background: "#15171c",
+  card: "#1f2229",
+  border: "#30343d",
   selection: "#5b9bff",
   comment: "#e8590c",
   title: "#ffffff",
   kind: "#ffffffb3",
-  text: "#e6e8eb",
-  muted: "#9aa1ab",
+  text: "#e7e9ee",
+  muted: "#8a92a0",
+  divider: "#292d35",
+  pk: "#f2b84b",
+  fk: "#7ea6f5",
+  embedded: "#3cc8b4",
+  shadow: 0.45,
   group: "#9aa1ab",
   diff: { added: "#3fb950", modified: "#e3a81c", removed: "#f85149" },
-  line: { reference: "#8b949e", embedding: "#6fbf8f", lineage: "#a98be0", crossDatabase: "#f0a030" },
+  line: { reference: "#58606e", embedding: "#3cc8b4bf", lineage: "#a98be0", crossDatabase: "#f0a030" },
   header: light.header,
 };
 

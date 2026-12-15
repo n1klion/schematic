@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { type Glyph, type GlyphSource, SDF_SIZE } from "./glyphs";
-import { BADGE_GAP, BADGE_H, badgeRect, badgeText, buildBadges, hitBadge, placeBadges, rowAt } from "./badges";
+import { BADGE_GAP, BADGE_H, HEADER_BADGE_INSET, badgeRect, badgeText, buildBadges, hitBadge, placeBadges, rowAt } from "./badges";
 import { GLYPH_WORDS, HEADER, RECT_WORDS, ROW } from "./scene";
 import { light, rgba } from "./theme";
 
@@ -32,9 +32,10 @@ describe("badgeRect", () => {
     expect(r.y + r.h / 2).toBe(HEADER + 2 * ROW + ROW / 2);
     expect(r.h).toBe(BADGE_H);
   });
-  it("centers a table badge on the header", () => {
+  it("centers a table badge on the header, inside the card at the right end", () => {
     const r = badgeRect(200, null, 6);
     expect(r.y + r.h / 2).toBe(HEADER / 2);
+    expect(r.x + r.w).toBe(200 - HEADER_BADGE_INSET);
   });
   it("is at least round and grows with the text", () => {
     expect(badgeRect(100, null, 1).w).toBe(BADGE_H);

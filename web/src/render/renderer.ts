@@ -2,7 +2,7 @@
 // (one texel per slot), so moving or selecting a table is a single texel upload.
 
 import { SDF_SIZE, type GlyphAtlas } from "./glyphs";
-import { FAR_ZOOM, GLYPH_WORDS, type Instances, LABEL_WORDS, LINE_WORDS, RECT_WORDS, type Scene } from "./scene";
+import { EMBED_DASH, FAR_ZOOM, GLYPH_WORDS, type Instances, LABEL_WORDS, LINE_WORDS, RECT_WORDS, ROW, SHADOW_SIGMA, type Scene } from "./scene";
 import { LOOP_LIFT, MIN_OFFSET, OFFSET_K, SIDE_GAP } from "./lineGeometry";
 import { type Theme, rgbaFloat } from "./theme";
 
@@ -19,6 +19,11 @@ const MIN_TEXT_PX = 3.5;
 /** Segments per line curve. */
 const LINE_SEGMENTS = 32;
 /** Curve strip, one bridging vertex, then 2 ends x 4 marker quads x 6 vertices. */
+/** Opacity of cards and lines that are not part of the focused selection (MongoGram: 0.35 / 0.18). */
+const DIM_CARD = 0.35;
+const DIM_LINE = 0.18;
+/** Below this zoom card shadows are not drawn. */
+const SHADOW_MIN_ZOOM = 0.2;
 /** Below this zoom lines lose their cardinality markers and shrink to 1 CSS px. */
 const LINE_FAR_ZOOM = 0.15;
 const LINE_VERTICES = 2 * (LINE_SEGMENTS + 1) + 1 + 2 * 4 * 6;
@@ -29,7 +34,12 @@ precision highp int;
 uniform vec4 u_view;      // camera x, camera y, zoom, device pixel ratio
 uniform vec2 u_size;      // canvas size in CSS pixels
 uniform highp sampler2D u_tables;
+uniform float u_focus;    // 1: a selection is focused, tables that are neither selected nor related are dimmed
 const uint NO_SLOT = 0xffffffffu;
+// Table texel z: 0 plain, 1 selected, 2 related to the selection.
+float dimOf(uint slot, vec4 t) {
+  return (u_focus > 0.5 && slot != NO_SLOT && t.z < 0.5) ? ${DIM_CARD.toFixed(2)} : 1.0;
+}
 vec4 tableData(uint slot) {
   if (slot == NO_SLOT) return vec4(0.0);
   return texelFetch(u_tables, ivec2(int(slot % ${TABLE_TEX_WIDTH}u), int(slot / ${TABLE_TEX_WIDTH}u)), 0);
@@ -55,6 +65,7 @@ in vec4 a_color;
 in uint a_flags;
 uniform vec4 u_selection;
 uniform float u_force;   // 1: draw every instance highlighted
+uniform int u_pass;      // 0: all lines, 1: only lines of unrelated tables, 2: only lines of the selection
 out float v_across;   // signed CSS px distance from the line center
 out float v_arc;      // CSS px along the line
 flat out float v_half;
@@ -75,9 +86,13 @@ void main() {
   vec4 tb = tableData(a_slotB);
   float zoom = u_view.z;
   float px = 1.0 / zoom;   // one CSS pixel in world units
-  bool hi = u_force > 0.5 || ta.z > 0.5 || tb.z > 0.5;
+  bool hi = u_force > 0.5 || (ta.z > 0.5 && ta.z < 1.5) || (tb.z > 0.5 && tb.z < 1.5);
+  if ((u_pass == 1 && hi) || (u_pass == 2 && !hi)) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
   bool isFar = zoom < FAR_ZOOM;
-  float hw = hi ? 1.25 : (isFar ? 0.5 : 0.75);   // half width, CSS px
+  float hw = u_force > 0.5 ? 1.65 : (hi ? 1.05 : (isFar ? 0.5 : 0.75));   // half width, CSS px (1.5 / 1.4x / 2.2x of MongoGram)
   float margin = hw + 1.0;       // room for antialiasing
 
   // Exit sides: +1 leaves through the right edge, -1 through the left.
@@ -148,7 +163,7 @@ void main() {
   v_dashed = dashed;
   vec4 col = hi ? u_selection : a_color;
   float fade = hi ? 1.0 : mix(0.25, 1.0, smoothstep(0.05, FADE_ZOOM, zoom));
-  col.a *= fade;
+  col.a *= fade * ((u_focus > 0.5 && !hi) ? ${DIM_LINE.toFixed(2)} : 1.0);
   v_color = vec4(col.rgb * col.a, col.a);
 }`;
 
@@ -181,6 +196,7 @@ in vec4 a_stroke;
 in float a_radius;
 in uint a_slot;
 in vec4 a_tint;
+in uint a_flags;     // 1 shadow, 2 dashed stroke, 4 row hairlines
 uniform float u_farZoom;
 uniform vec4 u_selection;
 out vec2 v_p;
@@ -189,41 +205,89 @@ out float v_radius;
 out vec4 v_fill;
 out vec4 v_stroke;
 out float v_strokeWidth;
+out float v_sigma;      // shadow: blur sigma in CSS px
+flat out uint v_flags;
 void main() {
   vec4 t = tableData(a_slot);
   float zoom = u_view.z;
-  bool selected = t.z > 0.5 && a_stroke.a > 0.0;
-  float pad = 3.0 / zoom;   // room for the stroke and antialiasing, in world units
+  bool shadow = (a_flags & 1u) != 0u;
+  if (shadow && zoom < ${SHADOW_MIN_ZOOM.toFixed(2)}) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
+  bool selected = t.z > 0.5 && t.z < 1.5 && a_stroke.a > 0.0;
+  float pad = shadow ? ${(3 * SHADOW_SIGMA).toFixed(1)} : 3.0 / zoom;   // room for the stroke, antialiasing or blur, world units
   vec2 size = a_rect.zw;
   vec2 local = -pad + a_corner * (size + 2.0 * pad);
   gl_Position = clip(a_rect.xy + t.xy + local);
   v_p = (local - size * 0.5) * zoom;   // CSS pixels from the rect center
   v_half = size * 0.5 * zoom;
   v_radius = min(a_radius * zoom, min(v_half.x, v_half.y));
+  float dim = dimOf(a_slot, t);
   vec3 fillRgb = zoom < u_farZoom ? mix(a_fill.rgb, a_tint.rgb, a_tint.a) : a_fill.rgb;
-  v_fill = vec4(fillRgb * a_fill.a, a_fill.a);
+  v_fill = vec4(fillRgb * a_fill.a, a_fill.a) * dim;
   vec4 stroke = selected ? u_selection : a_stroke;
-  v_stroke = vec4(stroke.rgb * stroke.a, stroke.a);
+  v_stroke = vec4(stroke.rgb * stroke.a, stroke.a) * dim;
   v_strokeWidth = selected ? 2.0 : 1.0;
+  v_sigma = ${SHADOW_SIGMA.toFixed(1)} * zoom;
+  v_flags = a_flags | (selected ? 8u : 0u);
 }`;
 
 const RECT_FS = /* glsl */ `#version 300 es
 precision highp float;
 uniform vec4 u_view;
+uniform float u_farZoom;
 in vec2 v_p;
 in vec2 v_half;
 in float v_radius;
 in vec4 v_fill;
 in vec4 v_stroke;
 in float v_strokeWidth;
+in float v_sigma;
+flat in uint v_flags;
 out vec4 color;
+float roundedBox(vec2 p, vec2 hs, float r) {
+  vec2 q = abs(p) - hs + r;
+  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;   // CSS pixels, < 0 inside
+}
 void main() {
-  vec2 q = abs(v_p) - v_half + v_radius;
-  float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - v_radius;   // CSS pixels, < 0 inside
+  float zoom = u_view.z;
   float px = 1.0 / u_view.w;
+  float d = roundedBox(v_p, v_half, v_radius);
+  if ((v_flags & 1u) != 0u) {
+    // Soft shadow: a blurred edge (gaussian blur of a straight edge), hidden under the card itself.
+    float a = 1.0 - smoothstep(-2.0 * v_sigma, 2.0 * v_sigma, d);
+    float dCard = roundedBox(v_p + vec2(0.0, ${(2).toFixed(1)} * zoom), v_half, v_radius);
+    a *= clamp(dCard / px + 1.5, 0.0, 1.0);
+    color = v_fill * a;
+    if (color.a <= 0.0) discard;
+    return;
+  }
   float outer = clamp(0.5 - d / px, 0.0, 1.0);
   float inner = v_stroke.a > 0.0 ? clamp(0.5 - (d + v_strokeWidth) / px, 0.0, 1.0) : outer;
-  color = v_fill * inner + v_stroke * (outer - inner);
+  float ring = outer - inner;
+  if ((v_flags & 2u) != 0u && (v_flags & 8u) == 0u) {
+    // Dashed border: the dash pattern runs along the edge nearest to the pixel (world units).
+    vec2 q = abs(v_p) - v_half;
+    float along = (q.x > q.y ? v_p.y : v_p.x) / zoom;
+    float period = ${(EMBED_DASH[0] + EMBED_DASH[1]).toFixed(1)};
+    if (period * zoom < 2.5) {
+      ring *= ${(EMBED_DASH[0] / (EMBED_DASH[0] + EMBED_DASH[1])).toFixed(3)};
+    } else {
+      float m = mod(along + 1000.0 * period, period);
+      float dd = m < ${EMBED_DASH[0].toFixed(1)} ? min(m, ${EMBED_DASH[0].toFixed(1)} - m) : -min(m - ${EMBED_DASH[0].toFixed(1)}, period - m);
+      ring *= clamp(dd * zoom / px + 0.5, 0.0, 1.0);
+    }
+  }
+  float fillA = inner;
+  if ((v_flags & 4u) != 0u) {
+    // Hairlines between rows: one world unit thick at the top of every row but the first.
+    float ly = (v_p.y + v_half.y) / zoom;
+    float dd = abs(mod(ly - 0.5 + ${(ROW / 2).toFixed(1)}, ${ROW.toFixed(1)}) - ${(ROW / 2).toFixed(1)});
+    float line = clamp((0.5 - dd) * zoom / px + 0.5, 0.0, 1.0);
+    fillA *= ly < ${(ROW / 2).toFixed(1)} || zoom < u_farZoom ? 0.0 : line;
+  }
+  color = v_fill * fillA + v_stroke * ring;
   if (color.a <= 0.0) discard;
 }`;
 
@@ -247,7 +311,7 @@ void main() {
   vec2 size = vec2(a_uv.zw) * a_pos.z;
   gl_Position = clip(a_pos.xy + t.xy + a_corner * size);
   v_uv = (vec2(a_uv.xy) + a_corner * vec2(a_uv.zw)) / u_atlasSize;
-  v_color = vec4(a_color.rgb * a_color.a, a_color.a);
+  v_color = vec4(a_color.rgb * a_color.a, a_color.a) * dimOf(a_slot, t);
 }`;
 
 const LABEL_VS = /* glsl */ `${COMMON}
@@ -272,7 +336,7 @@ void main() {
   vec2 size = vec2(a_uv.zw) * a_scale * k;
   gl_Position = clip(a_pos.xy + t.xy + a_pos.zw * k + a_corner * size);
   v_uv = (vec2(a_uv.xy) + a_corner * vec2(a_uv.zw)) / u_atlasSize;
-  v_color = vec4(a_color.rgb * a_color.a, a_color.a);
+  v_color = vec4(a_color.rgb * a_color.a, a_color.a) * dimOf(a_slot, t);
 }`;
 
 const GLYPH_FS = /* glsl */ `#version 300 es
@@ -313,10 +377,12 @@ export class Renderer {
   private tableData = new Float32Array(0);
   private atlasTex: WebGLTexture;
   private atlasVersion = -1;
-  private layers: Partial<Record<"groupRects" | "groupLabels" | "lines" | "rects" | "glyphs" | "labels" | "badgeRects" | "badgeGlyphs" | "overlay", Layer>> = {};
+  private layers: Partial<Record<"groupRects" | "groupLabels" | "lines" | "shadows" | "rects" | "glyphs" | "labels" | "badgeRects" | "badgeGlyphs" | "overlay", Layer>> = {};
   private scene: Scene | null = null;
   /** Index of a line instance drawn highlighted on top of the other lines (a selected relationship). */
   highlightLine: number | null = null;
+  /** A selection is focused: tables with state 0 and their lines are dimmed (a uniform, no instance changes). */
+  focus = false;
   /** Slots drawn again on top of everything (the ones being dragged). */
   top: number[] = [];
   width = 1;
@@ -366,6 +432,7 @@ export class Renderer {
   setScene(scene: Scene, positions: Float32Array) {
     this.scene = scene;
     this.top = [];
+    this.layers.shadows = this.layer("rect", scene.shadows, this.layers.shadows);
     this.layers.rects = this.layer("rect", scene.rects, this.layers.rects);
     this.layers.glyphs = this.layer("glyph", scene.glyphs, this.layers.glyphs);
     this.layers.labels = this.layer("label", scene.labels, this.layers.labels);
@@ -416,8 +483,19 @@ export class Renderer {
   }
 
   setSelected(slot: number, selected: boolean) {
-    this.tableData[slot * 4 + 2] = selected ? 1 : 0;
+    this.setState(slot, selected ? 1 : 0);
+  }
+
+  /** Focus state of a table: 0 plain, 1 selected (outlined, its lines highlighted), 2 related to the selection. */
+  setState(slot: number, state: 0 | 1 | 2) {
+    if (this.tableData[slot * 4 + 2] === state) return;
+    this.tableData[slot * 4 + 2] = state;
     this.uploadTexel(slot);
+  }
+
+  /** The state of a table (see `setState`). */
+  stateOf(slot: number): number {
+    return this.tableData[slot * 4 + 2] ?? 0;
   }
 
   private uploadTexel(slot: number) {
@@ -440,11 +518,17 @@ export class Renderer {
     gl.clear(gl.COLOR_BUFFER_BIT);
 
     const view = [camera.x, camera.y, camera.zoom, this.dpr] as const;
-    const { groupRects, groupLabels, lines, rects, glyphs, labels } = this.layers;
+    const { groupRects, groupLabels, lines, shadows, rects, glyphs, labels } = this.layers;
     // Far level of detail: row text is replaced by the table labels (the other one is not even submitted).
     const far = camera.zoom < FAR_ZOOM;
-    for (const layer of [groupRects, groupLabels, lines, rects, far ? labels : glyphs]) {
-      if (layer && layer.count > 0) this.draw(layer, view, 0, layer.count);
+    for (const layer of [groupRects, groupLabels, lines, shadows, rects, far ? labels : glyphs]) {
+      if (layer && layer.count > 0) {
+        // With a focused selection the lines of the selection are drawn over the dimmed ones.
+        if (layer === lines && this.focus) {
+          this.draw(layer, view, 0, layer.count, false, 1);
+          this.draw(layer, view, 0, layer.count, false, 2);
+        } else this.draw(layer, view, 0, layer.count);
+      }
       if (layer && layer === lines && this.highlightLine !== null && this.highlightLine < layer.count) {
         this.draw(layer, view, this.highlightLine, 1, true);
       }
@@ -475,13 +559,14 @@ export class Renderer {
 
   /** Draws instances `[first, first + count)` of a layer. WebGL2 has no base instance, so the attributes are
    * re-pointed at the first instance. */
-  private draw(layer: Layer, view: readonly [number, number, number, number], first: number, count: number, force = false) {
+  private draw(layer: Layer, view: readonly [number, number, number, number], first: number, count: number, force = false, pass = 0) {
     if (count <= 0) return;
     const gl = this.gl;
     const p = this.programOf(layer.kind);
     gl.useProgram(p.program);
     gl.uniform4f(p.uniforms.u_view!, ...view);
     gl.uniform2f(p.uniforms.u_size!, this.width, this.height);
+    gl.uniform1f(p.uniforms.u_focus!, this.focus ? 1 : 0);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.tableTex);
     gl.uniform1i(p.uniforms.u_tables!, 0);
@@ -501,6 +586,7 @@ export class Renderer {
     if (layer.kind === "line") {
       gl.uniform4f(p.uniforms.u_selection!, ...rgbaFloat(this.theme.selection));
       gl.uniform1f(p.uniforms.u_force!, force ? 1 : 0);
+      gl.uniform1i(p.uniforms.u_pass!, pass);
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, LINE_VERTICES, count);
     } else {
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
@@ -545,6 +631,7 @@ export class Renderer {
       attrib(gl, a.a_radius!, 1, gl.FLOAT, false, stride, o + 24);
       attribInt(gl, a.a_slot!, 1, gl.UNSIGNED_INT, stride, o + 28);
       attrib(gl, a.a_tint!, 4, gl.UNSIGNED_BYTE, true, stride, o + 32);
+      attribInt(gl, a.a_flags!, 1, gl.UNSIGNED_INT, stride, o + 36);
     } else if (layer.kind === "line") {
       const a = this.lineProgram.attribs;
       const stride = LINE_WORDS * 4;
@@ -588,6 +675,9 @@ function attribInt(gl: WebGL2RenderingContext, loc: number, size: number, type: 
   gl.vertexAttribIPointer(loc, size, type, stride, offset);
   gl.vertexAttribDivisor(loc, 1);
 }
+
+/** Shader sources, exported so tests can lint them without a GL context. */
+export const SHADER_SOURCES = { LINE_VS, LINE_FS, RECT_VS, RECT_FS, GLYPH_VS, LABEL_VS, GLYPH_FS };
 
 function program(gl: WebGL2RenderingContext, vs: string, fs: string): Program {
   const p = gl.createProgram()!;

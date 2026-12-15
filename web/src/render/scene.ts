@@ -1,20 +1,33 @@
 // Turns the schema model into GPU instance data. Geometry is in table-local coordinates; a table's position lives
 // in a float texture, so moving a table never rebuilds its instances.
 
-import type { Endpoint, Schema, Table } from "../model";
-import { type GlyphSource, SDF_SIZE, type Weight, measureText } from "./glyphs";
+import type { Column, Endpoint, Schema, Table } from "../model";
+import { ICON_BRACES, ICON_BUBBLE, ICON_DOT, ICON_KEY, ICON_LAYERS, ICON_LINK, type GlyphSource, SDF_SIZE, type Weight, measureText } from "./glyphs";
 import type { Highlights } from "./highlights";
 import { type Theme, rgba } from "./theme";
 
-export const HEADER = 30;
-export const ROW = 20;
-const PAD = 10;
-const TITLE_PX = 13;
-const ROW_PX = 12;
-const KIND_PX = 10;
+// Card geometry and fonts are ported from MongoGram's `Metrics` (Theme.swift: header 27, row 18, padding 8, icon
+// column 15, radius 6; fonts 12 semibold / 11 / 10 monospaced). Every consumer (layout, hit-testing, line ports,
+// badges) reads these constants.
+export const HEADER = 27;
+export const ROW = 18;
+export const PAD = 8;
+/** Width of the gutter with the row icon, and of the `{}` icon before an embed's title. */
+export const ICON_COL = 15;
+const TITLE_PX = 12;
+const ROW_PX = 11;
+const TYPE_PX = 10;
+const KIND_PX = 9;
 const MIN_W = 160;
 const MAX_W = 420;
 export const RADIUS = 6;
+/** Room for the comment icon at the right of a header. */
+const NOTE_W = 18;
+/** Shadow offset in world units (MongoGram: radius 8, offset (0, 2)). */
+export const SHADOW_DY = 2;
+/** Gaussian sigma of the card shadow, world units (half the Core Animation radius). */
+export const SHADOW_SIGMA = 4;
+export const EMBED_DASH: [number, number] = [4, 3];
 /** `slot` value for instances in world coordinates (not attached to a table). */
 export const NO_SLOT = 0xffffffff;
 
@@ -29,9 +42,16 @@ const GROUP_TITLE_PX = 14;
 const GROUP_TITLE_MIN_PX = 13;
 const GROUP_TITLE_MAX_K = 40;
 
-/** Rect instance (36 bytes): x y w h f32 @0 | fill rgba8 @16 | stroke rgba8 @20 | radius f32 @24 | slot u32 @28 |
- * tint rgba8 @32. Tint rgb is mixed into the fill at far zoom by the tint alpha (0 = no tint). */
-export const RECT_WORDS = 9;
+/** Rect instance (40 bytes): x y w h f32 @0 | fill rgba8 @16 | stroke rgba8 @20 | radius f32 @24 | slot u32 @28 |
+ * tint rgba8 @32 | flags u32 @36 (`RECT_*`). Tint rgb is mixed into the fill at far zoom by the tint alpha (0 = no
+ * tint). */
+export const RECT_WORDS = 10;
+/** A soft drop shadow of the rect (`fill` is the shadow color; the rect itself is not drawn). */
+export const RECT_SHADOW = 1;
+/** The stroke is dashed (`EMBED_DASH`, world units). */
+export const RECT_DASHED = 2;
+/** Hairlines between rows: the rect covers the rows, the fill is the divider color. */
+export const RECT_ROWS = 4;
 /** Glyph instance (28 bytes): x y scale f32 @0 | atlas u v w h u16 @12 | color rgba8 @20 | slot u32 @24. */
 export const GLYPH_WORDS = 7;
 /**
@@ -101,7 +121,7 @@ export class Builder {
     this.glyphs = new Instances(GLYPH_WORDS, glyphCapacity);
   }
 
-  rect(x: number, y: number, w: number, h: number, fill: number, stroke: number, radius: number, slot: number, tint = 0) {
+  rect(x: number, y: number, w: number, h: number, fill: number, stroke: number, radius: number, slot: number, tint = 0, flags = 0) {
     const i = this.rects.push();
     const { f32, u32 } = this.rects;
     f32[i] = x;
@@ -113,6 +133,7 @@ export class Builder {
     f32[i + 6] = radius;
     u32[i + 7] = slot;
     u32[i + 8] = tint;
+    u32[i + 9] = flags;
   }
 
   /**
@@ -218,27 +239,41 @@ export class Builder {
   }
 }
 
+/** Header tag of non-table kinds (embeds are recognizable by their dashed look). */
 const KIND_LABEL: Record<string, string> = {
   view: "view",
   materialized_view: "mat. view",
   dictionary: "dictionary",
-  embed: "embed",
 };
+
+/** The icon in the gutter of a column row: key for a primary key, link for a foreign key, `{}` / layers for embedded
+ * documents (a single one / an array of them); null for a plain column. */
+export function columnIcon(c: Column): number | null {
+  if (c.pk) return ICON_KEY;
+  if (c.fk) return ICON_LINK;
+  if (c.embed !== null) return c.ty.array_dims > 0 ? ICON_LAYERS : ICON_BRACES;
+  return null;
+}
 
 export function localName(t: Table): string {
   return t.schema ? `${t.schema}.${t.name}` : t.name;
 }
 
-/** Card size of every table in the schema (the layout needs all of them). */
+/** Card size of every table in the schema (the layout needs all of them). Port of `TableRenderer.measuredWidth`. */
 export function measureTables(schema: Schema, atlas: GlyphSource): Float64Array {
   const sizes = new Float64Array(schema.tables.length * 2);
   schema.tables.forEach((t, i) => {
     const kind = KIND_LABEL[t.kind];
-    let w = measureText(atlas, localName(t), TITLE_PX, 1) + 2 * PAD;
+    let w = measureText(atlas, localName(t), TITLE_PX, 1) + 2 * PAD + (t.note ? NOTE_W : 0) + (t.kind === "embed" ? 16 : 0);
     if (kind) w += measureText(atlas, kind, KIND_PX, 0) + PAD;
     for (const c of t.columns) {
-      const cw = measureText(atlas, c.name, ROW_PX, c.pk ? 1 : 0) + measureText(atlas, c.ty.text, ROW_PX, 0);
-      w = Math.max(w, cw + 2 * PAD + 16);
+      const cw =
+        ICON_COL +
+        measureText(atlas, c.name, ROW_PX, c.pk ? 1 : 0) +
+        (c.note ? 8 : 0) +
+        22 +
+        measureText(atlas, c.ty.text, TYPE_PX, 2);
+      w = Math.max(w, cw + 2 * PAD);
     }
     sizes[i * 2] = Math.ceil(Math.min(MAX_W, Math.max(MIN_W, w)));
     sizes[i * 2 + 1] = HEADER + ROW * Math.max(1, t.columns.length);
@@ -251,6 +286,8 @@ export interface Scene {
   tables: Uint32Array;
   /** `[w, h]` per slot. */
   sizes: Float32Array;
+  /** One soft shadow per slot, drawn under every card. */
+  shadows: Instances;
   rects: Instances;
   glyphs: Instances;
   /** Far-zoom table titles. */
@@ -285,10 +322,34 @@ export function headerColor(schema: Schema, t: Table, theme: Theme): number {
   return rgba(theme.header[t.kind === "table" || t.kind === "collection" ? engine : t.kind]);
 }
 
+/** Header text: dark on light header colors, white otherwise (MongoGram `headerTextColor`: luminance > 0.62). */
+export function headerTextColor(header: number): number {
+  const lum = (0.2126 * (header & 255) + 0.7152 * ((header >>> 8) & 255) + 0.0722 * ((header >>> 16) & 255)) / 255;
+  return lum > 0.62 ? rgba("#1a1a1a", 0.92) : rgba("#ffffff");
+}
+
+/**
+ * The color of an embed: its own, else the one of its nearest colored (or non-embed) ancestor through embedding
+ * refs, else the neutral default (MongoGram `SceneStyle`).
+ */
+function embedColor(schema: Schema, ti: number, parent: Map<number, number>, theme: Theme): number {
+  const own = schema.tables[ti]!;
+  if (own.color) return rgba(own.color);
+  const seen = new Set([ti]);
+  for (let p = parent.get(ti); p !== undefined && seen.add(p); p = parent.get(p)) {
+    const pt = schema.tables[p]!;
+    if (pt.kind !== "embed" || pt.color) return headerColor(schema, pt, theme);
+  }
+  return headerColor(schema, own, theme);
+}
+
 /**
  * `highlights` (visual diff, by table id) marks tables: the card is tinted and outlined in the mark's color, a tag
  * ("new", "changed", "removed") sits in the header, changed columns get a colored row band, and the far-zoom tint
  * uses the mark color. Removed tables are drawn dimmed. Unmarked tables are drawn as usual.
+ *
+ * Per table, in this order (the shadow is in its own layer): body, header (two rects: a lighter top half), hairlines (one rect, patterned
+ * in the shader), diff bands, outline (the border, dashed for embeds; the shader turns it into the selection ring).
  */
 export function buildScene(
   schema: Schema,
@@ -302,9 +363,10 @@ export function buildScene(
   for (const ti of tables) {
     const t = schema.tables[ti]!;
     chars += t.name.length + (t.schema?.length ?? 0) + 12;
-    for (const c of t.columns) chars += c.name.length + c.ty.text.length;
+    for (const c of t.columns) chars += c.name.length + c.ty.text.length + 2;
   }
   const b = new Builder(atlas, chars);
+  const sb = new Builder(atlas, 1); // shadows: one layer under all cards, so they never fall on a neighbor
   const n = tables.length;
   const sizes = new Float32Array(n * 2);
   const rectStart = new Uint32Array(n + 1);
@@ -312,16 +374,27 @@ export function buildScene(
   const labelStart = new Uint32Array(n + 1);
   const card = rgba(theme.card);
   const border = rgba(theme.border);
-  const titleColor = rgba(theme.title);
   const kindColor = rgba(theme.kind);
   const nameColor = rgba(theme.text);
+  const nullableColor = rgba(theme.text, 0.78);
   const typeColor = rgba(theme.muted);
+  const embeddedColor = rgba(theme.embedded);
+  const dotColor = rgba(theme.selection, 0.7);
+  const dividerColor = rgba(theme.divider);
+  const shadowColor = rgba("#000000", theme.shadow);
+  const pkColor = rgba(theme.pk);
+  const fkColor = rgba(theme.fk);
   const farColor = rgba(theme.text);
+  const gloss = theme.dark ? 0.06 : 0.1;
+  const white = rgba("#ffffff");
   const none = 0;
+  const parent = new Map<number, number>();
+  for (const r of schema.refs) if (r.kind === "embedding") parent.set(r.to.table, r.from.table);
 
   for (let s = 0; s < n; s++) {
     const ti = tables[s]!;
     const t = schema.tables[ti]!;
+    const embed = t.kind === "embed";
     const w = allSizes[ti * 2]!;
     const h = allSizes[ti * 2 + 1]!;
     sizes[s * 2] = w;
@@ -331,11 +404,14 @@ export function buildScene(
     labelStart[s] = b.labels.count;
 
     const mark = highlights?.get(t.id);
-    let head = headerColor(schema, t, theme);
+    const base = embed ? embedColor(schema, ti, parent, theme) : headerColor(schema, t, theme);
+    // Embeds get a light tint of their color instead of a solid header.
+    let head = embed ? mixColor(card, base, theme.dark ? 0.3 : 0.2) : base;
     let fill = card;
-    let stroke = border;
-    let tint = withAlpha(head, FAR_TINT);
+    let stroke = embed ? withAlpha(base, 0.65) : border;
+    let tint = withAlpha(embed ? head : base, FAR_TINT);
     let rowName = nameColor;
+    let rowNullable = nullableColor;
     if (mark) {
       const mc = rgba(theme.diff[mark.mark]);
       fill = mixColor(card, mc, MARK_FILL);
@@ -343,30 +419,46 @@ export function buildScene(
       tint = withAlpha(mc, MARK_TINT);
       if (mark.mark === "removed") {
         head = mixColor(head, mc, 0.6);
-        rowName = typeColor;
+        rowName = rowNullable = typeColor;
       }
     }
-    b.rect(0, 0, w, h, fill, stroke, RADIUS, s, tint);
-    b.rect(0, 0, w, HEADER, head, none, RADIUS, s);
-    b.rect(0, HEADER / 2, w, HEADER / 2, head, none, 0, s);
+    const titleColor = embed ? nameColor : headerTextColor(head);
 
-    const kind = KIND_LABEL[t.kind];
-    let titleMax = w - 2 * PAD;
+    sb.rect(0, SHADOW_DY, w, h, shadowColor, none, RADIUS, s, 0, RECT_SHADOW);
+    b.rect(0, 0, w, h, fill, none, RADIUS, s, tint);
+    // The header is a lighter top half over the plain bottom half: a soft highlight gives it some depth.
+    b.rect(0, 0, w, HEADER / 2, embed ? head : mixColor(head, white, gloss), none, RADIUS, s);
+    b.rect(0, HEADER / 2, w, HEADER / 2, head, none, 0, s);
+    if (t.columns.length > 1) b.rect(PAD, HEADER, w - 2 * PAD, ROW * t.columns.length, dividerColor, none, 0, s, 0, RECT_ROWS);
+
+    const mid = HEADER / 2;
+    let titleX = PAD;
+    if (embed) {
+      const iconColor = theme.dark ? mixColor(base, white, 0.4) : base;
+      b.text(String.fromCodePoint(ICON_BRACES), PAD, mid - 5.25, 10.5, 0, iconColor, s);
+      titleX += ICON_COL;
+    }
     let right = w - PAD;
+    if (t.note) {
+      b.text(String.fromCodePoint(ICON_BUBBLE), w - PAD - 5 - 5.5, mid - 5.5, 11, 0, withAlpha(titleColor, 0.7), s);
+      right -= NOTE_W;
+    }
+    let titleMax = right - titleX;
+    const kind = KIND_LABEL[t.kind];
     if (kind) {
       const kw = measureText(atlas, kind, KIND_PX, 0);
       right -= kw;
-      b.text(kind, right, 19, KIND_PX, 0, kindColor, s);
+      b.text(kind, right, mid + 3.2, KIND_PX, 0, kindColor, s);
       titleMax -= kw + PAD;
       right -= PAD;
     }
     if (mark) {
       const tag = MARK_TEXT[mark.mark]!;
       const tw = measureText(atlas, tag, KIND_PX, 1);
-      b.text(tag, right - tw, 19, KIND_PX, 1, titleColor, s);
+      b.text(tag, right - tw, mid + 3.2, KIND_PX, 1, titleColor, s);
       titleMax -= tw + PAD;
     }
-    b.text(b.fit(localName(t), titleMax, TITLE_PX, 1), PAD, 20, TITLE_PX, 1, titleColor, s);
+    b.text(b.fit(localName(t), titleMax, TITLE_PX, 1), titleX, mid + 4.2, TITLE_PX, 1, titleColor, s);
 
     // Far zoom: the title centered on the card, enlarged up to FAR_TITLE_FILL of its width.
     const farMax = w * FAR_TITLE_FILL;
@@ -374,28 +466,42 @@ export function buildScene(
     const farW = b.fitted;
     b.label(farTitle, w / 2, h / 2, -farW / 2, TITLE_PX * 0.35, TITLE_PX, 1, farColor, s, FAR_TITLE_MIN_PX, Math.max(1, farMax / farW), 0, FAR_ZOOM);
 
+    if (t.columns.length === 0) b.text("no fields", PAD + ICON_COL, HEADER + ROW / 2 + 4, ROW_PX, 0, typeColor, s);
     t.columns.forEach((c, i) => {
-      const y = HEADER + i * ROW + 14;
+      const top = HEADER + i * ROW;
+      const rmid = top + ROW / 2;
       const cm = mark?.columns.get(c.name);
       if (cm) {
         // An added or changed column: a colored band over the row with a solid edge on the left.
         const cc = cm === "added" ? theme.diff.added : theme.diff.modified;
-        b.rect(1, HEADER + i * ROW, w - 2, ROW, rgba(cc, COLUMN_BAND), none, 0, s);
-        b.rect(1, HEADER + i * ROW, 3, ROW, rgba(cc), none, 0, s);
+        b.rect(1, top, w - 2, ROW, rgba(cc, COLUMN_BAND), none, 0, s);
+        b.rect(1, top, 3, ROW, rgba(cc), none, 0, s);
       }
+      const icon = columnIcon(c);
+      if (icon !== null) {
+        const color = c.pk ? pkColor : c.fk ? fkColor : embeddedColor;
+        b.text(String.fromCodePoint(icon), PAD, rmid - 5, 10, 0, color, s);
+      }
+      // Type, right-aligned, at most 55% of the room right of the gutter.
+      const typeMax = (w - 2 * PAD - ICON_COL) * 0.55;
+      const ty = b.fit(c.ty.text, typeMax, TYPE_PX, 2);
+      const typeW = b.fitted;
+      b.text(ty, w - PAD - typeW, rmid + 3.6, TYPE_PX, 2, c.embed !== null ? embeddedColor : typeColor, s);
+      // Name, then a dot when the column has a note. Nullable columns are a bit lighter.
       const weight: Weight = c.pk ? 1 : 0;
-      const nameFull = measureText(atlas, c.name, ROW_PX, weight);
-      const name = b.fit(c.name, Math.min(nameFull, (w - 2 * PAD) * 0.6) + 0.5, ROW_PX, weight, nameFull);
+      const nameX = PAD + ICON_COL;
+      const maxName = w - PAD - typeW - nameX - 10 - (c.note ? 8 : 0);
+      const name = b.fit(c.name, Math.max(0, maxName), ROW_PX, weight);
       const nameW = b.fitted;
-      b.text(name, PAD, y, ROW_PX, weight, rowName, s);
-      const ty = b.fit(c.ty.text, w - 2 * PAD - nameW - 12, ROW_PX, 0);
-      b.text(ty, w - PAD - b.fitted, y, ROW_PX, 0, typeColor, s);
+      b.text(name, nameX, rmid + 4, ROW_PX, weight, c.not_null || c.pk ? rowName : rowNullable, s);
+      if (c.note) b.text(String.fromCodePoint(ICON_DOT), nameX + nameW + 4 + 1.5 - 3, rmid - 3, 6, 0, dotColor, s);
     });
+    b.rect(0, 0, w, h, none, stroke, RADIUS, s, 0, embed ? RECT_DASHED : 0);
   }
   rectStart[n] = b.rects.count;
   glyphStart[n] = b.glyphs.count;
   labelStart[n] = b.labels.count;
-  return { tables, sizes, rects: b.rects, glyphs: b.glyphs, labels: b.labels, rectStart, glyphStart, labelStart };
+  return { tables, sizes, shadows: sb.rects, rects: b.rects, glyphs: b.glyphs, labels: b.labels, rectStart, glyphStart, labelStart };
 }
 
 export const GROUP_PADDING = 28;

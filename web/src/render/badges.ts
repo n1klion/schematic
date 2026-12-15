@@ -1,10 +1,13 @@
-// Comment badges: a small rounded counter just outside the right edge of a card, next to the commented row (or the
-// header, for a table). Badges are slot-attached instances in their own layer, so dragging a table moves its badges
+// Comment badges: a small rounded counter just outside the right edge of a card, next to the commented row. A table's
+// badge sits inside its header at the right, over the comment bubble icon (the native look: the bubble in the header). Badges are slot-attached instances in their own layer, so dragging a table moves its badges
 // at no cost; the layer is rebuilt only when the counts (or the diagram) change.
 
 import type { ThreadAnchor } from "../api/comments";
 import { type GlyphSource, measureText } from "./glyphs";
 import { Builder, HEADER, type Instances, ROW } from "./scene";
+
+/** Gap between a header badge and the card's right edge, world units. */
+export const HEADER_BADGE_INSET = 6;
 import { type Theme, rgba } from "./theme";
 
 export const BADGE_H = 16;
@@ -39,10 +42,12 @@ export function rowAt(localY: number, columnCount: number): number | null {
   return i < columnCount ? i : null;
 }
 
-/** Table-local rectangle of a badge: right of the card (width `w`), centered on the column row or on the header. */
+/** Table-local rectangle of a badge: right of the card (width `w`) for a column row, inside the header's right end
+ * for the table itself. */
 export function badgeRect(w: number, column: number | null, textW: number): Rect {
   const cy = column === null ? HEADER / 2 : HEADER + column * ROW + ROW / 2;
   const bw = Math.max(BADGE_H, Math.ceil(textW) + 2 * BADGE_PAD);
+  if (column === null) return { x: w - HEADER_BADGE_INSET - bw, y: cy - BADGE_H / 2, w: bw, h: BADGE_H };
   return { x: w + BADGE_GAP, y: cy - BADGE_H / 2, w: bw, h: BADGE_H };
 }
 

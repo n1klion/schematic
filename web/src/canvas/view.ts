@@ -11,6 +11,7 @@ import { distanceToCurve, lineControlPoints } from "../render/lineGeometry";
 import { Builder, type Instances, LINE_WORDS, NO_SLOT, type Scene, buildGroups, buildLines, buildScene } from "../render/scene";
 import type { Highlights } from "../render/highlights";
 import { type Theme, light, rgba } from "../render/theme";
+import { relatedSlots } from "./focus";
 import { Grid } from "./grid";
 import { History, type Move } from "./history";
 
@@ -86,6 +87,8 @@ export class View {
   private lines: Instances | null = null;
   /** Schema ref index of every line instance. */
   private lineRefs: number[] = [];
+  /** Slots linked to the selection by a line (focus mode: drawn undimmed, not outlined). */
+  private related = new Set<number>();
   private frame = 0;
   private drag: Drag | null = null;
   private space = false;
@@ -152,6 +155,8 @@ export class View {
     this.fit();
     if (hadSelection) this.onSelectionChange?.([]);
     this.setRef(null);
+    this.related.clear();
+    this.applyFocus();
   }
 
   /** Switches the colors; the scene is rebuilt, the camera, positions and selection stay. */
@@ -165,6 +170,8 @@ export class View {
     for (const s of this.selected) this.renderer.setSelected(s, true);
     this.renderer.top = [...this.selected].sort((a, b) => a - b);
     this.setLines();
+    this.related.clear();
+    this.applyFocus();
     this.updateGroups();
     this.rebuildBadges();
     this.invalidate();
@@ -331,6 +338,7 @@ export class View {
     this.selected = next;
     this.renderer.top = [...next].sort((a, b) => a - b);
     this.setRef(null);
+    this.applyFocus();
     this.invalidate();
     this.onSelectionChange?.(this.renderer.top);
   }
@@ -436,8 +444,23 @@ export class View {
     this.selectedRef = ref;
     const k = ref === null ? -1 : this.lineRefs.indexOf(ref);
     this.renderer.highlightLine = k < 0 ? null : k;
+    this.applyFocus();
     this.invalidate();
     this.onRefChange?.(ref);
+  }
+
+  /**
+   * Focus mode (MongoGram `applyHighlight`): with a selection, the selected tables and the tables linked to them stay
+   * as they are and everything else is dimmed; with a selected relationship, its two tables stay. The dimming is a
+   * uniform and per-table state texels, so only the selected and linked tables are touched.
+   */
+  private applyFocus() {
+    const r = this.renderer;
+    const next = relatedSlots(this.lines, this.selected, this.selectedRef === null ? null : this.lineRefs.indexOf(this.selectedRef));
+    for (const s of this.related) if (!next.has(s)) r.setState(s, this.selected.has(s) ? 1 : 0);
+    for (const s of next) r.setState(s, this.selected.has(s) ? 1 : 2);
+    this.related = next;
+    r.focus = this.selected.size > 0 || this.selectedRef !== null;
   }
 
   private updateGroups() {
